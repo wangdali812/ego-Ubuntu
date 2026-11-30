@@ -17,7 +17,7 @@ RELEASE_BODY_FILE="$ARTIFACT_DIR/release-body.md"
 SPLIT_THRESHOLD_BYTES=$((2 * 1024 * 1024 * 1024))
 
 cp "$IMAGE_FILE" "$ARTIFACT_DIR/"
-zstd -T0 -19 "$ARTIFACT_DIR/$IMAGE_BASENAME" -o "$ZST_FILE"
+zstd -T0 -9 "$ARTIFACT_DIR/$IMAGE_BASENAME" -o "$ZST_FILE"
 
 if [ "$(stat -c '%s' "$ZST_FILE")" -lt "$SPLIT_THRESHOLD_BYTES" ]; then
   PACKAGE_GLOB="${IMAGE_BASENAME}.zst"
@@ -43,7 +43,6 @@ if [ "$(stat -c '%s' "$ZST_FILE")" -lt "$SPLIT_THRESHOLD_BYTES" ]; then
 
 - Username: \`user\`
 - Password: \`user\`
-${EL2_LOGIN_BLOCK}
 EOF
 else
   split -b "$IMAGE_CHUNK_SIZE" -d -a 3 \
