@@ -51,8 +51,11 @@ apply_patch_series() {
       patch -d "$src_dir" -p1 -N < "$work_patch"
     elif patch -d "$src_dir" -p1 --dry-run -s -R < "$work_patch" >/dev/null 2>&1; then
       echo "==> Skipping already-upstream $(basename "$p")"
-    else
+    elif [[ "${ALLOW_PARTIAL_PATCHES:-0}" == "1" ]]; then
       echo "WARNING: $(basename "$p") does not apply cleanly to $src_dir; skipping." >&2
+    else
+      echo "ERROR: $(basename "$p") failed to apply cleanly to $src_dir (set ALLOW_PARTIAL_PATCHES=1 to override)." >&2
+      return 1
     fi
   done
 }
@@ -112,6 +115,7 @@ build_pkg() {
   mkdir -p "$pkg_work" "$OUT_DIR"
   echo "==> Installing build dependencies for $src_pkg"
   DEBIAN_FRONTEND=noninteractive apt-get build-dep -y "$src_pkg"
+  apt-get clean
   (
     cd "$pkg_work"
     apt-get source "$src_pkg"

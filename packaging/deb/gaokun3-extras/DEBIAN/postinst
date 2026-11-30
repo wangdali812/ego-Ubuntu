@@ -10,13 +10,24 @@ for fpbin in /usr/libexec/fprintd /usr/lib/fprintd/fprintd; do
   fi
 done
 
+if [ -f /usr/local/share/gaokun/ucm2/sc8280xp.conf ]; then
+  ucm_dst="/usr/share/alsa/ucm2/Qualcomm/sc8280xp/sc8280xp.conf"
+  if [ -e "$ucm_dst" ] && [ ! -L "$ucm_dst" ]; then
+    if [ "$(dpkg-divert --listpackage "$ucm_dst" 2>/dev/null || true)" = "" ]; then
+      dpkg-divert --package gaokun3-extras --divert "${ucm_dst}.distrib" --rename --add "$ucm_dst"
+    fi
+  fi
+  mkdir -p "$(dirname "$ucm_dst")"
+  ln -sf /usr/local/share/gaokun/ucm2/sc8280xp.conf "$ucm_dst"
+fi
+
 if command -v pam-auth-update >/dev/null 2>&1; then
   pam-auth-update --enable fprintd --package || true
 fi
 
 if command -v udevadm >/dev/null 2>&1; then
   udevadm control --reload-rules >/dev/null 2>&1 || true
-  udevadm trigger >/dev/null 2>&1 || true
+  udevadm trigger --subsystem-match=drm --subsystem-match=dma_heap >/dev/null 2>&1 || true
 fi
 
 if command -v systemctl >/dev/null 2>&1; then

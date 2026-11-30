@@ -7,7 +7,7 @@ set -euo pipefail
 : "${ARTIFACT_DIR:?missing ARTIFACT_DIR}"
 
 DEB_ARCH="${DEB_ARCH:-arm64}"
-EXTRAS_VERSION="${EXTRAS_VERSION:-$(date -u +%Y.%m.%d)-1}"
+EXTRAS_VERSION="${EXTRAS_VERSION:-$(date -u +%Y.%m.%d.%H%M)-1}"
 WORKDIR="${WORKDIR:-$(mktemp -d)}"
 STAGE_DIR="$WORKDIR/gaokun3-extras_${EXTRAS_VERSION}_${DEB_ARCH}"
 
@@ -24,6 +24,14 @@ gcc -O2 -Wall -Wextra "$GAOKUN_DIR/tools/stylus/gk3pend.c" -lm -o "$WORKDIR/gk3p
 install -Dm755 "$WORKDIR/gk3pend" "$STAGE_DIR/usr/local/bin/gk3pend"
 
 install_common_image_assets "$STAGE_DIR" "$GAOKUN_DIR"
+
+# Avoid dpkg file conflict with alsa-ucm-conf on /usr/share/alsa/ucm2/Qualcomm/sc8280xp/sc8280xp.conf;
+# postinst diverts the distro file and symlinks to our copy under /usr/local/share/gaokun/ucm2/.
+if [[ -f "$STAGE_DIR/usr/share/alsa/ucm2/Qualcomm/sc8280xp/sc8280xp.conf" ]]; then
+  install -Dm644 "$STAGE_DIR/usr/share/alsa/ucm2/Qualcomm/sc8280xp/sc8280xp.conf" \
+    "$STAGE_DIR/usr/local/share/gaokun/ucm2/sc8280xp.conf"
+  rm -f "$STAGE_DIR/usr/share/alsa/ucm2/Qualcomm/sc8280xp/sc8280xp.conf"
+fi
 
 sed \
   -e "s|@PKGVER@|${EXTRAS_VERSION}|g" \

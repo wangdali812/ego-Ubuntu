@@ -3,6 +3,7 @@ Version: @PKGVER@
 Architecture: @ARCH@
 Maintainer: gaokun3-ubuntu <noreply@users.noreply.github.com>
 Depends: alsa-utils, pulseaudio-utils, fprintd, libpam-fprintd, libsystemd0, libssl3t64 | libssl3, python3
+Recommends: iw, rfkill, v4l-utils
 Section: misc
 Priority: optional
 Description: Huawei MateBook E Go (gaokun3) userspace utilities, services, audio DSP, fingerprint, stylus, charging, CABC, thermal guard, and diagnostic suite

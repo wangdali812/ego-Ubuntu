@@ -20,4 +20,10 @@ if [ "${1:-}" = "remove" ]; then
       dpkg-divert --package gaokun3-extras --rename --remove "$fpbin" || true
     fi
   done
+
+  ucm_dst="/usr/share/alsa/ucm2/Qualcomm/sc8280xp/sc8280xp.conf"
+  if [ "$(dpkg-divert --listpackage "$ucm_dst" 2>/dev/null || true)" = "gaokun3-extras" ]; then
+    rm -f "$ucm_dst"
+    dpkg-divert --package gaokun3-extras --rename --remove "$ucm_dst" || true
+  fi
 fi

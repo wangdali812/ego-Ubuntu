@@ -9,9 +9,9 @@ on:
         default: true
         type: boolean
       include_mesa:
-        description: Build patched mesa-vulkan-drivers DEB (Turnip Vulkan fixes; slower)
+        description: Build patched mesa-vulkan-drivers DEB (Turnip Vulkan fixes; heavy, may exceed 14GB runner disk)
         required: true
-        default: true
+        default: false
         type: boolean
 
 permissions:
@@ -112,14 +112,14 @@ jobs:
           mkdir -p bundle/gaokun3-enhancement-bundle
           find downloaded-debs -name '*.deb' -exec cp -a {} bundle/gaokun3-enhancement-bundle/ \;
 
-          cat > bundle/gaokun3-enhancement-bundle/install.sh <<'EOF'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          DIR="$(cd "$(dirname "$0")" && pwd)"
-          sudo apt-get update
-          sudo apt-get install -y "$DIR"/*.deb
-          echo "Installation complete. Reboot recommended so all services & drivers reload cleanly."
-          EOF
+          printf '%s\n' \
+            '#!/usr/bin/env bash' \
+            'set -euo pipefail' \
+            'DIR="$(cd "$(dirname "$0")" && pwd)"' \
+            'sudo apt-get update' \
+            'sudo apt-get install -y "$DIR"/*.deb' \
+            'echo "Installation complete. Reboot recommended so all services & drivers reload cleanly."' \
+            > bundle/gaokun3-enhancement-bundle/install.sh
           chmod 0755 bundle/gaokun3-enhancement-bundle/install.sh
 
           TAG="gaokun3-enhancement-ubuntu26.04-$(date -u +%Y%m%d%H%M%S)"
