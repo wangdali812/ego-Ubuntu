@@ -49,7 +49,7 @@ jobs:
           path: build-bundle/artifacts/*.deb
 
   build-libcamera-debs:
-    if: ${{ github.event.inputs.include_libcamera == true }}
+    if: ${{ github.event.inputs.include_libcamera == 'true' }}
     runs-on: ubuntu-24.04-arm
     container:
       image: ubuntu:26.04
@@ -68,10 +68,12 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: bundle-libcamera-debs
-          path: userspace-debs/*.deb
+          path: |
+            userspace-debs/*.deb
+            userspace-debs/*-patches.txt
 
   build-mesa-deb:
-    if: ${{ github.event.inputs.include_mesa == true }}
+    if: ${{ github.event.inputs.include_mesa == 'true' }}
     runs-on: ubuntu-24.04-arm
     container:
       image: ubuntu:26.04
@@ -93,7 +95,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: bundle-mesa-deb
-          path: userspace-debs/*.deb
+          path: |
+            userspace-debs/*.deb
+            userspace-debs/*-patches.txt
 
   publish-bundle:
     needs: [build-extras-deb, build-libcamera-debs, build-mesa-deb]
@@ -140,6 +144,14 @@ jobs:
             echo "### Included DEBs"
             for f in bundle/gaokun3-enhancement-bundle/*.deb; do
               echo "- \`$(basename "$f")\`"
+            done
+            for rpt in downloaded-debs/*/*-patches.txt; do
+              [ -f "$rpt" ] || continue
+              echo ""
+              echo "### Patch Report ($(basename "$rpt"))"
+              echo '```text'
+              cat "$rpt"
+              echo '```'
             done
           } > release-body.md
 

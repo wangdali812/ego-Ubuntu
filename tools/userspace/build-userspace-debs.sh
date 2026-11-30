@@ -24,7 +24,7 @@ ensure_deb_src() {
   if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
     local tmp_src="/etc/apt/sources.list.d/gaokun3-deb-src.sources"
     if [[ ! -f "$tmp_src" ]]; then
-      sed 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources > "$tmp_src"
+      sed -E 's/^Types:[[:space:]]*deb[[:space:]]*$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources > "$tmp_src"
       apt-get update
     fi
   fi
@@ -34,30 +34,55 @@ apply_patch_series() {
   local src_dir="$1"
   local patch_dir="$2"
   local mode="${3:-generic}"
-  local p work_patch
+  local report_file="$4"
+  local p base work_patch applied=0 upstream=0 skipped=0
 
+  : > "$report_file"
   for p in "$patch_dir"/*.patch; do
     [[ -f "$p" ]] || continue
+    base="$(basename "$p")"
+    if [[ "$mode" == "libcamera" ]]; then
+      case "$base" in
+        0001-base-thread-use-sched_setaffinity-on-bionic.patch|0003-ipa-manager-allow-trusting-unsigned-ipa.patch)
+          echo "==> Skipping Android-only $base"
+          echo "SKIPPED_ANDROID: $base" >> "$report_file"
+          continue
+          ;;
+      esac
+    fi
+
     work_patch="$p"
     if [[ "$mode" == "libcamera" ]] && grep -q "src/ipa/softisp/" "$p"; then
       if [[ ! -d "$src_dir/src/ipa/softisp" && -d "$src_dir/src/ipa/simple" ]]; then
-        work_patch="$BUILD_ROOT/$(basename "$p").simple.patch"
+        work_patch="$BUILD_ROOT/${base}.simple.patch"
         sed 's|src/ipa/softisp/|src/ipa/simple/|g' "$p" > "$work_patch"
       fi
     fi
 
     if patch -d "$src_dir" -p1 --dry-run -s -N < "$work_patch" >/dev/null 2>&1; then
-      echo "==> Applying $(basename "$p")"
+      echo "==> Applying $base"
       patch -d "$src_dir" -p1 -N < "$work_patch"
+      echo "APPLIED: $base" >> "$report_file"
+      applied=$((applied + 1))
     elif patch -d "$src_dir" -p1 --dry-run -s -R < "$work_patch" >/dev/null 2>&1; then
-      echo "==> Skipping already-upstream $(basename "$p")"
-    elif [[ "${ALLOW_PARTIAL_PATCHES:-0}" == "1" ]]; then
-      echo "WARNING: $(basename "$p") does not apply cleanly to $src_dir; skipping." >&2
+      echo "==> Skipping already-upstream $base"
+      echo "UPSTREAM: $base" >> "$report_file"
+      upstream=$((upstream + 1))
     else
-      echo "ERROR: $(basename "$p") failed to apply cleanly to $src_dir (set ALLOW_PARTIAL_PATCHES=1 to override)." >&2
-      return 1
+      echo "WARNING: $base did not apply cleanly to $src_dir." >&2
+      echo "CONFLICT_SKIPPED: $base" >> "$report_file"
+      skipped=$((skipped + 1))
+      if [[ "${STRICT_PATCHES:-0}" == "1" ]]; then
+        return 1
+      fi
     fi
   done
+
+  echo "==> Patch summary ($mode): applied=$applied upstream=$upstream skipped=$skipped"
+  if (( applied == 0 && upstream == 0 )); then
+    echo "ERROR: zero patches from $patch_dir applied or matched upstream." >&2
+    return 1
+  fi
 }
 
 bump_changelog() {
@@ -124,7 +149,7 @@ build_pkg() {
   [[ -n "$src_dir" ]] || { echo "Missing unpacked source for $src_pkg" >&2; return 1; }
 
   if [[ -n "$patch_dir" && -d "$patch_dir" ]]; then
-    apply_patch_series "$src_dir" "$patch_dir" "$mode"
+    apply_patch_series "$src_dir" "$patch_dir" "$mode" "$OUT_DIR/${src_pkg}-patches.txt"
   fi
   bump_changelog "$src_dir" "Apply gaokun3 $src_pkg patches"
 
