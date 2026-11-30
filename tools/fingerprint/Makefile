@@ -2,8 +2,8 @@
 CXX ?= g++
 CC ?= gcc
 
-CXXFLAGS ?= -O2 -Wall -Wextra -std=c++17
-CFLAGS ?= -O2 -Wall -Wextra -std=c11
+CXXFLAGS ?= -O2 -Wall -Wextra -std=gnu++17
+CFLAGS ?= -O2 -Wall -Wextra -std=gnu11
 
 COMMON_OBJS = gaokun3-matcher.o Core.o Transport.o
 LDLIBS_COMMON = -lcrypto -lpthread -lm

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 CXX ?= g++
-CXXFLAGS ?= -O2 -Wall -Wextra -std=c++17 -fPIC
+CXXFLAGS ?= -O2 -Wall -Wextra -std=gnu++17 -fPIC
 
 all: gaokun3_speakerfx.so gaokun3_micarray.so
 

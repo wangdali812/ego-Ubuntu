@@ -4,7 +4,9 @@
 #ifdef __ANDROID__
 #include <android-base/logging.h>
 #else
+#include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <sstream>
 namespace gaokun3_log {
 struct LogMsg {
