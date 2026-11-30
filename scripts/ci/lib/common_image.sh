@@ -32,6 +32,10 @@ install_firmware_tree() {
 install_common_image_assets() {
   local rootfs_dir="$1"
   local gaokun_dir="$2"
+  local priv=""
+  if [[ "$(id -u)" -ne 0 ]]; then
+    priv="sudo"
+  fi
   local executable_assets=(
     "tools/bluetooth/patch-nvm-bdaddr.py:/usr/local/bin/patch-nvm-bdaddr.py"
     "tools/monitors/gdm-monitor-sync:/usr/local/bin/gdm-monitor-sync"
@@ -40,6 +44,10 @@ install_common_image_assets() {
     "tools/image-assets/usr/local/bin/gaokun3-audio-route.sh:/usr/local/bin/gaokun3-audio-route.sh"
     "tools/power/gaokun3-power-tune:/usr/local/bin/gaokun3-power-tune"
     "tools/power/gaokun3-s2idle-check:/usr/local/bin/gaokun3-s2idle-check"
+    "tools/power/gaokun3-charge-limit:/usr/local/bin/gaokun3-charge-limit"
+    "tools/power/gaokun3-display-ctl:/usr/local/bin/gaokun3-display-ctl"
+    "tools/power/gaokun3-thermal-ctl:/usr/local/bin/gaokun3-thermal-ctl"
+    "tools/diag/gaokun3-diag:/usr/local/bin/gaokun3-diag"
     "tools/audio/gaokun3-jack-watch:/usr/local/bin/gaokun3-jack-watch"
     "tools/audio/gaokun3-mic-mode:/usr/local/bin/gaokun3-mic-mode"
     "tools/userspace/build-userspace-debs.sh:/usr/local/bin/gaokun3-build-userspace-debs"
@@ -50,6 +58,8 @@ install_common_image_assets() {
     "tools/image-assets/etc/systemd/system/gaokun3-audio-route.service:/etc/systemd/system/gaokun3-audio-route.service"
     "tools/stylus/gk3pend.service:/etc/systemd/system/gk3pend.service"
     "tools/power/gaokun3-power-tune.service:/etc/systemd/system/gaokun3-power-tune.service"
+    "tools/power/gaokun3-charge-limit.service:/etc/systemd/system/gaokun3-charge-limit.service"
+    "tools/power/gaokun3-thermal-guard.service:/etc/systemd/system/gaokun3-thermal-guard.service"
   )
   local data_assets=(
     "tools/audio/sc8280xp.conf:/usr/share/alsa/ucm2/Qualcomm/sc8280xp/sc8280xp.conf"
@@ -64,7 +74,7 @@ install_common_image_assets() {
   )
   local asset src dest
 
-  sudo mkdir -p \
+  $priv mkdir -p \
     "$rootfs_dir/etc/modules-load.d" \
     "$rootfs_dir/etc/modprobe.d" \
     "$rootfs_dir/etc/udev/rules.d" \
@@ -79,49 +89,49 @@ install_common_image_assets() {
     "$rootfs_dir/usr/share/applications" \
     "$rootfs_dir/usr/local/share/gaokun" \
     "$rootfs_dir/var/lib/gaokun3-fp"
-  sudo chmod 0700 "$rootfs_dir/var/lib/gaokun3-fp"
+  $priv chmod 0700 "$rootfs_dir/var/lib/gaokun3-fp"
 
-  sudo cp -a "$gaokun_dir/tools/image-assets/etc/modules-load.d/." \
+  $priv cp -a "$gaokun_dir/tools/image-assets/etc/modules-load.d/." \
     "$rootfs_dir/etc/modules-load.d/"
-  sudo cp -a "$gaokun_dir/tools/image-assets/etc/modprobe.d/." \
+  $priv cp -a "$gaokun_dir/tools/image-assets/etc/modprobe.d/." \
     "$rootfs_dir/etc/modprobe.d/"
-  sudo cp -a "$gaokun_dir/tools/image-assets/etc/udev/rules.d/." \
+  $priv cp -a "$gaokun_dir/tools/image-assets/etc/udev/rules.d/." \
     "$rootfs_dir/etc/udev/rules.d/"
-  sudo cp -a "$gaokun_dir/tools/image-assets/etc/sysctl.d/." \
+  $priv cp -a "$gaokun_dir/tools/image-assets/etc/sysctl.d/." \
     "$rootfs_dir/etc/sysctl.d/"
-  sudo cp -a "$gaokun_dir/tools/image-assets/etc/pipewire/pipewire.conf.d/." \
+  $priv cp -a "$gaokun_dir/tools/image-assets/etc/pipewire/pipewire.conf.d/." \
     "$rootfs_dir/etc/pipewire/pipewire.conf.d/"
 
   for asset in "${executable_assets[@]}"; do
     src="${asset%%:*}"
     dest="${asset#*:}"
-    sudo install -Dm755 "$gaokun_dir/$src" "$rootfs_dir$dest"
+    $priv install -Dm755 "$gaokun_dir/$src" "$rootfs_dir$dest"
   done
 
   for asset in "${service_assets[@]}"; do
     src="${asset%%:*}"
     dest="${asset#*:}"
-    sudo install -Dm644 "$gaokun_dir/$src" "$rootfs_dir$dest"
+    $priv install -Dm644 "$gaokun_dir/$src" "$rootfs_dir$dest"
   done
 
-  sudo mkdir -p "$rootfs_dir/etc/systemd/system/fprintd.service.d"
-  sudo install -Dm644 \
+  $priv mkdir -p "$rootfs_dir/etc/systemd/system/fprintd.service.d"
+  $priv install -Dm644 \
     "$gaokun_dir/tools/image-assets/etc/systemd/system/fprintd.service.d/override.conf" \
     "$rootfs_dir/etc/systemd/system/fprintd.service.d/override.conf"
 
-  sudo mkdir -p "$rootfs_dir/etc/systemd/system/iio-sensor-proxy.service.d"
-  sudo install -Dm644 \
+  $priv mkdir -p "$rootfs_dir/etc/systemd/system/iio-sensor-proxy.service.d"
+  $priv install -Dm644 \
     "$gaokun_dir/tools/image-assets/etc/systemd/system/iio-sensor-proxy.service.d/override.conf" \
     "$rootfs_dir/etc/systemd/system/iio-sensor-proxy.service.d/override.conf"
 
-  sudo mkdir -p "$rootfs_dir/etc/systemd/user"
-  sudo install -Dm644 \
+  $priv mkdir -p "$rootfs_dir/etc/systemd/user"
+  $priv install -Dm644 \
     "$gaokun_dir/tools/audio/gaokun3-jack-watch.service" \
     "$rootfs_dir/etc/systemd/user/gaokun3-jack-watch.service"
 
   for asset in "${data_assets[@]}"; do
     src="${asset%%:*}"
     dest="${asset#*:}"
-    sudo install -Dm644 "$gaokun_dir/$src" "$rootfs_dir$dest"
+    $priv install -Dm644 "$gaokun_dir/$src" "$rootfs_dir$dest"
   done
 }

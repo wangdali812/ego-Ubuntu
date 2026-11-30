@@ -1,0 +1,43 @@
+#!/bin/bash
+set -euo pipefail
+
+for fpbin in /usr/libexec/fprintd /usr/lib/fprintd/fprintd; do
+  if [ -e "$fpbin" ] && [ ! -L "$fpbin" ]; then
+    if [ "$(dpkg-divert --listpackage "$fpbin" 2>/dev/null || true)" = "" ]; then
+      dpkg-divert --package gaokun3-extras --divert "${fpbin}.distrib" --rename --add "$fpbin"
+    fi
+    ln -sf /usr/local/bin/gaokun3-fprintd "$fpbin"
+  fi
+done
+
+if command -v pam-auth-update >/dev/null 2>&1; then
+  pam-auth-update --enable fprintd --package || true
+fi
+
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm control --reload-rules >/dev/null 2>&1 || true
+  udevadm trigger >/dev/null 2>&1 || true
+fi
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl enable \
+    gdm-monitor-sync.service \
+    patch-nvm-bdaddr.service \
+    gaokun3-audio-route.service \
+    gaokun3-power-tune.service \
+    gaokun3-charge-limit.service \
+    gaokun3-thermal-guard.service \
+    gk3pend.service \
+    fprintd.service >/dev/null 2>&1 || true
+  systemctl --global enable gaokun3-jack-watch.service >/dev/null 2>&1 || true
+  if systemctl is-active -q dbus.service 2>/dev/null; then
+    systemctl restart \
+      gaokun3-audio-route.service \
+      gaokun3-power-tune.service \
+      gaokun3-charge-limit.service \
+      gaokun3-thermal-guard.service \
+      gk3pend.service \
+      fprintd.service >/dev/null 2>&1 || true
+  fi
+fi

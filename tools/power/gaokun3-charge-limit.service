@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply Huawei MateBook E Go (gaokun3) EC Battery Charge Limit
+After=local-fs.target systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/gaokun3-charge-limit apply
+
+[Install]
+WantedBy=multi-user.target

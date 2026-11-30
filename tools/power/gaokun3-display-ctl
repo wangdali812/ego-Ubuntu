@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# HUAWEI MateBook E Go (gaokun3) display CABC power saving & factory LUT status tool
+# CABC modes from patches/drm/0022: 0=off, 1=UI, 2=still image, 3=video
+set -euo pipefail
+
+CONF_FILE="/etc/gaokun/display.conf"
+
+find_cabc_node() {
+  local p
+  for p in /sys/class/backlight/ae96000.dsi.0/cabc /sys/class/backlight/*/cabc; do
+    if [[ -e "$p" ]]; then
+      echo "$p"
+      return 0
+    fi
+  done
+  return 1
+}
+
+is_ac_online() {
+  local ps ptype online
+  for ps in /sys/class/power_supply/*; do
+    [[ -d "$ps" ]] || continue
+    ptype="$(cat "$ps/type" 2>/dev/null || true)"
+    online="$(cat "$ps/online" 2>/dev/null || true)"
+    if [[ "$online" == "1" ]] && [[ "$ptype" == "Mains" || "$ptype" == "USB" || "$ptype" == "USB_PD" || "$ptype" == "USB_CDP" || "$ptype" == "USB_DCP" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+load_conf() {
+  CABC_MODE="auto"
+  if [[ -r "$CONF_FILE" ]]; then
+    # shellcheck disable=SC1090
+    . "$CONF_FILE"
+  fi
+}
+
+save_conf() {
+  install -d -m 0755 /etc/gaokun
+  cat > "$CONF_FILE" <<EOF
+CABC_MODE=$1
+EOF
+}
+
+apply_cabc() {
+  local mode="$1"
+  local node
+  node="$(find_cabc_node)" || { echo "CABC sysfs node not present on this kernel." >&2; return 0; }
+
+  local target="$mode"
+  if [[ "$mode" == "auto" ]]; then
+    if is_ac_online; then
+      target="0"
+    else
+      target="1"
+    fi
+  elif [[ "$mode" == "off" ]]; then
+    target="0"
+  fi
+
+  [[ -w "$node" ]] || { echo "Cannot write $node (need root)" >&2; return 1; }
+  printf '%s\n' "$target" > "$node"
+}
+
+show_status() {
+  load_conf
+  local node=""
+  node="$(find_cabc_node 2>/dev/null || true)"
+  if [[ -n "$node" ]]; then
+    echo "Panel CABC node:   $node = $(tr -d '[:space:]' < "$node" 2>/dev/null || echo N/A) (0=off,1=UI,2=still,3=video)"
+  else
+    echo "Panel CABC node:   not available"
+  fi
+  echo "Saved CABC policy: $CABC_MODE ($CONF_FILE)"
+  if [[ -r /sys/firmware/acpi/tables/DLUT ]]; then
+    echo "Factory 3D LUT:    ACPI DLUT present (size $(wc -c < /sys/firmware/acpi/tables/DLUT) B)"
+  else
+    echo "Factory 3D LUT:    ACPI DLUT not readable (may need root)"
+  fi
+  if [[ -r /sys/module/msm/parameters/panel_calibration ]]; then
+    echo "msm.panel_cal:     $(cat /sys/module/msm/parameters/panel_calibration 2>/dev/null || echo N/A)"
+  fi
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+  status)
+    show_status
+    ;;
+  apply)
+    load_conf
+    apply_cabc "$CABC_MODE"
+    ;;
+  cabc)
+    mode="${2:-}"
+    case "$mode" in
+      0|1|2|3|auto|off)
+        [[ "$(id -u)" -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+        apply_cabc "$mode"
+        save_conf "$mode"
+        echo "Display CABC policy set to '$mode'."
+        ;;
+      status|"")
+        show_status
+        ;;
+      *)
+        echo "Invalid CABC mode '$mode' (expected 0|1|2|3|auto|off)." >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    cat >&2 <<USAGE
+Usage:
+  $0 status
+  $0 cabc {0|1|2|3|auto|off}
+  $0 apply
+USAGE
+    exit 1
+    ;;
+esac

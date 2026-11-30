@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# HUAWEI MateBook E Go (gaokun3) thermal trip controller & passive thermal guard
+# Trip thresholds adapted from vahiru/gaokun-android device/huawei/gaokun3/thermal/Thermal.cpp
+set -euo pipefail
+
+CONF_FILE="/etc/gaokun/thermal.conf"
+POLL_SECONDS=5
+
+zone_path_by_type() {
+  local want="$1" z t
+  for z in /sys/class/thermal/thermal_zone*; do
+    [[ -r "$z/type" ]] || continue
+    t="$(cat "$z/type" 2>/dev/null || true)"
+    if [[ "$t" == "$want" ]]; then
+      echo "$z"
+      return 0
+    fi
+  done
+  return 1
+}
+
+is_ac_online() {
+  local ps ptype online
+  for ps in /sys/class/power_supply/*; do
+    [[ -d "$ps" ]] || continue
+    ptype="$(cat "$ps/type" 2>/dev/null || true)"
+    online="$(cat "$ps/online" 2>/dev/null || true)"
+    if [[ "$online" == "1" ]] && [[ "$ptype" == "Mains" || "$ptype" == "USB" || "$ptype" == "USB_PD" || "$ptype" == "USB_CDP" || "$ptype" == "USB_DCP" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+set_passive_trip() {
+  local ztype="$1" trip_idx="$2" temp_c="$3"
+  local z
+  z="$(zone_path_by_type "$ztype" 2>/dev/null || true)"
+  [[ -n "$z" ]] || return 0
+  local kind_file="$z/trip_point_${trip_idx}_type"
+  local temp_file="$z/trip_point_${trip_idx}_temp"
+  if [[ -r "$kind_file" && -w "$temp_file" ]] && [[ "$(cat "$kind_file" 2>/dev/null || true)" == "passive" ]]; then
+    printf '%s\n' "$((temp_c * 1000))" > "$temp_file" 2>/dev/null || true
+  fi
+}
+
+load_conf() {
+  THERMAL_MODE="balanced"
+  if [[ -r "$CONF_FILE" ]]; then
+    # shellcheck disable=SC1090
+    . "$CONF_FILE"
+  fi
+}
+
+save_conf() {
+  install -d -m 0755 /etc/gaokun
+  cat > "$CONF_FILE" <<EOF
+THERMAL_MODE=$1
+EOF
+}
+
+apply_trips() {
+  local mode="$1"
+  case "$mode" in
+    quiet)
+      set_passive_trip sys-therm1-thermal 0 48
+      set_passive_trip sys-therm2-thermal 0 50
+      set_passive_trip sys-therm3-thermal 0 52
+      set_passive_trip sys-therm3-thermal 1 58
+      set_passive_trip sys-therm4-thermal 0 56
+      ;;
+    performance)
+      if is_ac_online; then
+        set_passive_trip sys-therm1-thermal 0 60
+        set_passive_trip sys-therm2-thermal 0 64
+        set_passive_trip sys-therm3-thermal 0 57
+        set_passive_trip sys-therm3-thermal 1 68
+        set_passive_trip sys-therm4-thermal 0 63
+      else
+        set_passive_trip sys-therm1-thermal 0 56
+        set_passive_trip sys-therm2-thermal 0 60
+        set_passive_trip sys-therm3-thermal 0 58
+        set_passive_trip sys-therm3-thermal 1 65
+        set_passive_trip sys-therm4-thermal 0 64
+      fi
+      ;;
+    balanced|*)
+      if is_ac_online; then
+        set_passive_trip sys-therm1-thermal 0 54
+        set_passive_trip sys-therm2-thermal 0 58
+        set_passive_trip sys-therm3-thermal 0 57
+        set_passive_trip sys-therm3-thermal 1 70
+        set_passive_trip sys-therm4-thermal 0 63
+      else
+        set_passive_trip sys-therm1-thermal 0 54
+        set_passive_trip sys-therm2-thermal 0 58
+        set_passive_trip sys-therm3-thermal 0 58
+        set_passive_trip sys-therm3-thermal 1 65
+        set_passive_trip sys-therm4-thermal 0 64
+      fi
+      ;;
+  esac
+}
+
+max_board_temp_mc() {
+  local max_t=0 z t val
+  for z in /sys/class/thermal/thermal_zone*; do
+    [[ -r "$z/type" && -r "$z/temp" ]] || continue
+    t="$(cat "$z/type" 2>/dev/null || true)"
+    case "$t" in
+      sys-therm*-thermal)
+        val="$(cat "$z/temp" 2>/dev/null || echo 0)"
+        (( val > max_t && val < 150000 )) && max_t="$val"
+        ;;
+    esac
+  done
+  echo "$max_t"
+}
+
+max_cpu_temp_mc() {
+  local max_t=0 z t val
+  for z in /sys/class/thermal/thermal_zone*; do
+    [[ -r "$z/type" && -r "$z/temp" ]] || continue
+    t="$(cat "$z/type" 2>/dev/null || true)"
+    case "$t" in
+      cpu*-thermal)
+        val="$(cat "$z/temp" 2>/dev/null || echo 0)"
+        (( val > max_t && val < 150000 )) && max_t="$val"
+        ;;
+    esac
+  done
+  echo "$max_t"
+}
+
+set_big_cap_pct() {
+  local pct="$1"
+  local pol="/sys/devices/system/cpu/cpufreq/policy4"
+  [[ -d "$pol" && -r "$pol/cpuinfo_max_freq" && -w "$pol/scaling_max_freq" ]] || return 0
+  local max_khz target_khz avail best="" f
+  max_khz="$(cat "$pol/cpuinfo_max_freq" 2>/dev/null || echo 0)"
+  (( max_khz > 0 )) || return 0
+  if (( pct >= 100 )); then
+    printf '%s\n' "$max_khz" > "$pol/scaling_max_freq" 2>/dev/null || true
+    return 0
+  fi
+  target_khz=$((max_khz * pct / 100))
+  if [[ -r "$pol/scaling_available_frequencies" ]]; then
+    for f in $(cat "$pol/scaling_available_frequencies"); do
+      if (( f <= target_khz && f > ${best:-0} )); then
+        best="$f"
+      fi
+    done
+  fi
+  printf '%s\n' "${best:-$target_khz}" > "$pol/scaling_max_freq" 2>/dev/null || true
+}
+
+run_guard() {
+  local prev_ac="-1" capped=0 ac bt ct
+  while true; do
+    load_conf
+    if is_ac_online; then ac=1; else ac=0; fi
+    if [[ "$ac" != "$prev_ac" ]]; then
+      apply_trips "$THERMAL_MODE"
+      prev_ac="$ac"
+    fi
+
+    bt="$(max_board_temp_mc)"
+    ct="$(max_cpu_temp_mc)"
+    if (( bt >= 74000 || ct >= 92000 )); then
+      if [[ "$capped" -eq 0 ]]; then
+        logger -t gaokun3-thermal-guard "High thermal load (board=${bt}mC cpu=${ct}mC); capping big cluster to 75%"
+        set_big_cap_pct 75
+        capped=1
+      fi
+    elif (( capped == 1 && bt <= 68000 && ct <= 84000 )); then
+      logger -t gaokun3-thermal-guard "Thermals recovered (board=${bt}mC cpu=${ct}mC); restoring full big cluster ceiling"
+      if [[ "$THERMAL_MODE" == "quiet" ]]; then
+        set_big_cap_pct 85
+      else
+        set_big_cap_pct 100
+      fi
+      capped=0
+    elif [[ "$capped" -eq 0 && "$THERMAL_MODE" == "quiet" ]]; then
+      set_big_cap_pct 85
+    fi
+    sleep "$POLL_SECONDS"
+  done
+}
+
+show_status() {
+  load_conf
+  echo "Saved thermal profile: $THERMAL_MODE ($CONF_FILE)"
+  local z t temp trip0
+  for z in /sys/class/thermal/thermal_zone*; do
+    [[ -r "$z/type" ]] || continue
+    t="$(cat "$z/type" 2>/dev/null || true)"
+    case "$t" in
+      sys-therm*-thermal|cpu*-thermal|gpu*-thermal)
+        temp="$(cat "$z/temp" 2>/dev/null || echo 0)"
+        trip0="$(cat "$z/trip_point_0_temp" 2>/dev/null || echo N/A)"
+        printf "  %-22s temp=%.1fC trip0=%s\n" "$t" "$(awk -v m="$temp" 'BEGIN{printf "%.1f", m/1000.0}')" "$trip0"
+        ;;
+    esac
+  done
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+  status)
+    show_status
+    ;;
+  apply)
+    [[ "$(id -u)" -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+    load_conf
+    apply_trips "$THERMAL_MODE"
+    ;;
+  set)
+    [[ "$(id -u)" -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+    mode="${2:-}"
+    case "$mode" in
+      quiet|balanced|performance)
+        save_conf "$mode"
+        apply_trips "$mode"
+        if [[ "$mode" == "quiet" ]]; then set_big_cap_pct 85; else set_big_cap_pct 100; fi
+        echo "Thermal profile set to '$mode'."
+        ;;
+      *)
+        echo "Usage: $0 set {quiet|balanced|performance}" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  guard)
+    [[ "$(id -u)" -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+    run_guard
+    ;;
+  *)
+    cat >&2 <<USAGE
+Usage:
+  $0 status
+  $0 set {quiet|balanced|performance}
+  $0 apply
+  $0 guard
+USAGE
+    exit 1
+    ;;
+esac

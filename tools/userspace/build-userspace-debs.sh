@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build patched Ubuntu userspace DEBs (libcamera SoftISP/camera fixes and/or
-# Mesa Turnip Vulkan improvements) from Ubuntu apt source + patches/userspace/*.
+# Build patched Ubuntu 26.04 userspace DEBs (libcamera SoftISP/camera fixes,
+# mesa-vulkan-drivers Turnip fixes, and optional libssc ambient_light fix)
+# from Ubuntu apt sources + patches/userspace/*.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -8,6 +9,7 @@ GAOKUN_DIR="${GAOKUN_DIR:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 TARGET="${1:-all}"
 OUT_DIR="${OUT_DIR:-$PWD/userspace-debs}"
 BUILD_ROOT="${BUILD_ROOT:-$(mktemp -d)}"
+VERSION_SUFFIX="${VERSION_SUFFIX:-+gaokun31}"
 
 cleanup() {
   rm -rf "$BUILD_ROOT"
@@ -55,6 +57,51 @@ apply_patch_series() {
   done
 }
 
+bump_changelog() {
+  local src_dir="$1"
+  local note="$2"
+  if command -v dch >/dev/null 2>&1; then
+    local codename
+    codename="$(dpkg-parsechangelog -l "$src_dir/debian/changelog" -S Distribution 2>/dev/null || echo "resolute")"
+    (
+      cd "$src_dir"
+      DEBFULLNAME="gaokun3-ubuntu" DEBEMAIL="noreply@users.noreply.github.com" \
+        dch --force-distribution -l "$VERSION_SUFFIX" -D "$codename" "$note"
+    )
+  fi
+}
+
+collect_runtime_debs() {
+  local src_pkg="$1"
+  local pkg_work="$2"
+  local f base
+
+  for f in "$pkg_work"/*.deb; do
+    [[ -f "$f" ]] || continue
+    base="$(basename "$f")"
+    case "$base" in
+      *-dbgsym_*|*-dbg_*|*-dev_*|*-doc_*|*-common-dev_*) continue ;;
+    esac
+    if [[ "$src_pkg" == "mesa" ]]; then
+      case "$base" in
+        mesa-vulkan-drivers_*) cp -a "$f" "$OUT_DIR/" ;;
+      esac
+    elif [[ "$src_pkg" == "libcamera" ]]; then
+      case "$base" in
+        libcamera0*|libcamera-ipa_*|gstreamer1.0-libcamera_*|libcamera-tools_*|libcamera-v4l2_*)
+          cp -a "$f" "$OUT_DIR/"
+          ;;
+      esac
+    elif [[ "$src_pkg" == "libssc" ]]; then
+      case "$base" in
+        libssc[0-9]*_*|libssc-tools_*) cp -a "$f" "$OUT_DIR/" ;;
+      esac
+    else
+      cp -a "$f" "$OUT_DIR/"
+    fi
+  done
+}
+
 build_pkg() {
   local src_pkg="$1"
   local patch_dir="$2"
@@ -64,7 +111,7 @@ build_pkg() {
 
   mkdir -p "$pkg_work" "$OUT_DIR"
   echo "==> Installing build dependencies for $src_pkg"
-  apt-get build-dep -y "$src_pkg"
+  DEBIAN_FRONTEND=noninteractive apt-get build-dep -y "$src_pkg"
   (
     cd "$pkg_work"
     apt-get source "$src_pkg"
@@ -72,13 +119,18 @@ build_pkg() {
   src_dir="$(find "$pkg_work" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
   [[ -n "$src_dir" ]] || { echo "Missing unpacked source for $src_pkg" >&2; return 1; }
 
-  apply_patch_series "$src_dir" "$patch_dir" "$mode"
+  if [[ -n "$patch_dir" && -d "$patch_dir" ]]; then
+    apply_patch_series "$src_dir" "$patch_dir" "$mode"
+  fi
+  bump_changelog "$src_dir" "Apply gaokun3 $src_pkg patches"
+
   (
     cd "$src_dir"
     DEB_BUILD_OPTIONS="nocheck parallel=$(nproc)" dpkg-buildpackage -b -uc -us
   )
-  cp -a "$pkg_work"/*.deb "$OUT_DIR/"
-  echo "==> Built DEBs for $src_pkg in $OUT_DIR"
+  collect_runtime_debs "$src_pkg" "$pkg_work"
+  rm -rf "$pkg_work"
+  echo "==> Collected runtime DEBs for $src_pkg in $OUT_DIR"
 }
 
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -86,6 +138,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exit 1
 fi
 
+export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y dpkg-dev devscripts build-essential patch
 ensure_deb_src

@@ -1,0 +1,157 @@
+name: Build Enhancement Bundle - Ubuntu Gaokun3
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_libcamera:
+        description: Build patched libcamera DEBs (SoftISP camera tint & flicker fixes)
+        required: true
+        default: true
+        type: boolean
+      include_mesa:
+        description: Build patched mesa-vulkan-drivers DEB (Turnip Vulkan fixes; slower)
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-extras-deb:
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: ubuntu:26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: |
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            gcc g++ make pkg-config dpkg-dev libssl-dev libsystemd-dev
+
+      - name: Build gaokun3-extras DEB
+        run: |
+          set -euxo pipefail
+          mkdir -p build-bundle/artifacts
+          chmod +x scripts/ci/80_build_gaokun3_extras_deb.sh
+          GAOKUN_DIR="$PWD" ARTIFACT_DIR="$PWD/build-bundle/artifacts" \
+            scripts/ci/80_build_gaokun3_extras_deb.sh
+
+      - name: Upload gaokun3-extras DEB
+        uses: actions/upload-artifact@v6
+        with:
+          name: bundle-extras-deb
+          path: build-bundle/artifacts/*.deb
+
+  build-libcamera-debs:
+    if: ${{ github.event.inputs.include_libcamera == true }}
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: ubuntu:26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build patched libcamera DEBs
+        run: |
+          set -euxo pipefail
+          chmod +x tools/userspace/build-userspace-debs.sh
+          GAOKUN_DIR="$PWD" OUT_DIR="$PWD/userspace-debs" \
+            tools/userspace/build-userspace-debs.sh libcamera
+
+      - name: Upload libcamera DEBs
+        uses: actions/upload-artifact@v6
+        with:
+          name: bundle-libcamera-debs
+          path: userspace-debs/*.deb
+
+  build-mesa-deb:
+    if: ${{ github.event.inputs.include_mesa == true }}
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: ubuntu:26.04
+    steps:
+      - name: Free host runner space note
+        run: df -h
+
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build patched mesa-vulkan-drivers DEB
+        run: |
+          set -euxo pipefail
+          chmod +x tools/userspace/build-userspace-debs.sh
+          GAOKUN_DIR="$PWD" OUT_DIR="$PWD/userspace-debs" \
+            tools/userspace/build-userspace-debs.sh mesa
+
+      - name: Upload mesa-vulkan-drivers DEB
+        uses: actions/upload-artifact@v6
+        with:
+          name: bundle-mesa-deb
+          path: userspace-debs/*.deb
+
+  publish-bundle:
+    needs: [build-extras-deb, build-libcamera-debs, build-mesa-deb]
+    if: ${{ !cancelled() && needs.build-extras-deb.result == 'success' && (needs.build-libcamera-debs.result == 'success' || needs.build-libcamera-debs.result == 'skipped') && (needs.build-mesa-deb.result == 'success' || needs.build-mesa-deb.result == 'skipped') }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Download built DEBs
+        uses: actions/download-artifact@v5
+        with:
+          path: downloaded-debs
+
+      - name: Assemble bundle tarball & installer
+        id: bundle
+        run: |
+          set -euxo pipefail
+          mkdir -p bundle/gaokun3-enhancement-bundle
+          find downloaded-debs -name '*.deb' -exec cp -a {} bundle/gaokun3-enhancement-bundle/ \;
+
+          cat > bundle/gaokun3-enhancement-bundle/install.sh <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          sudo apt-get update
+          sudo apt-get install -y "$DIR"/*.deb
+          echo "Installation complete. Reboot recommended so all services & drivers reload cleanly."
+          EOF
+          chmod 0755 bundle/gaokun3-enhancement-bundle/install.sh
+
+          TAG="gaokun3-enhancement-ubuntu26.04-$(date -u +%Y%m%d%H%M%S)"
+          TAR_NAME="${TAG}-arm64.tar.gz"
+          tar -C bundle -czf "$TAR_NAME" gaokun3-enhancement-bundle
+
+          {
+            echo "## Gaokun3 Ubuntu 26.04 Enhancement Bundle"
+            echo ""
+            echo "Install without reflashing:"
+            echo ""
+            echo '```bash'
+            echo "tar -xzf ${TAR_NAME}"
+            echo "cd gaokun3-enhancement-bundle"
+            echo "sudo ./install.sh"
+            echo '```'
+            echo ""
+            echo "### Included DEBs"
+            for f in bundle/gaokun3-enhancement-bundle/*.deb; do
+              echo "- \`$(basename "$f")\`"
+            done
+          } > release-body.md
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "tar_name=$TAR_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2.6.1
+        with:
+          tag_name: ${{ steps.bundle.outputs.tag }}
+          name: Ubuntu 26.04 Enhancement Bundle - ${{ steps.bundle.outputs.tag }}
+          body_path: release-body.md
+          files: |
+            ${{ steps.bundle.outputs.tar_name }}
+            bundle/gaokun3-enhancement-bundle/*.deb

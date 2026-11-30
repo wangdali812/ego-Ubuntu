@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# HUAWEI MateBook E Go (gaokun3) EC battery charge threshold manager
+# Sysfs interface & write ordering from drivers/power/supply/huawei-gaokun-battery.c
+# and vahiru/gaokun-android device/huawei/gaokun3/health/ChargingControl.cpp
+set -euo pipefail
+
+BAT_DIR="/sys/class/power_supply/gaokun-ec-battery"
+CONF_FILE="/etc/gaokun/charge-limit.conf"
+
+read_node() {
+  local p="$BAT_DIR/$1"
+  [[ -r "$p" ]] && tr -d '[:space:]' < "$p" 2>/dev/null || echo ""
+}
+
+write_node() {
+  local p="$BAT_DIR/$1"
+  local v="$2"
+  [[ -w "$p" ]] || { echo "Cannot write $p (need root or EC battery module)" >&2; return 1; }
+  printf '%s\n' "$v" > "$p"
+}
+
+load_conf() {
+  MODE="full"
+  START_PCT=70
+  END_PCT=80
+  if [[ -r "$CONF_FILE" ]]; then
+    # shellcheck disable=SC1090
+    . "$CONF_FILE"
+  fi
+}
+
+save_conf() {
+  local mode="$1" start="$2" end="$3"
+  install -d -m 0755 /etc/gaokun
+  cat > "$CONF_FILE" <<EOF
+MODE=${mode}
+START_PCT=${start}
+END_PCT=${end}
+EOF
+}
+
+apply_limit() {
+  local mode="$1" start="$2" end="$3"
+  [[ -d "$BAT_DIR" ]] || { echo "Battery sysfs $BAT_DIR not found." >&2; return 1; }
+
+  local cur_en
+  cur_en="$(read_node battery_adaptive_charge)"
+
+  if [[ "$mode" == "full" || "$end" -ge 100 ]]; then
+    if [[ "$cur_en" != "0" ]]; then
+      write_node battery_adaptive_charge 0
+    fi
+    return 0
+  fi
+
+  (( end >= 1 && end <= 99 )) || { echo "End threshold must be 1..99 or 100/off" >&2; return 1; }
+  (( start >= 0 && start < end )) || start=$((end > 10 ? end - 10 : end - 1))
+
+  local cur_delay cur_start cur_end
+  cur_delay="$(read_node smart_charge_delay)"
+  cur_end="$(read_node charge_control_end_threshold)"
+  cur_start="$(read_node charge_control_start_threshold)"
+
+  # Required EC write order: delay=0 -> end -> start -> enable=1
+  [[ "$cur_delay" == "0" ]] || write_node smart_charge_delay 0
+  [[ "$cur_end" == "$end" ]] || write_node charge_control_end_threshold "$end"
+  [[ "$cur_start" == "$start" ]] || write_node charge_control_start_threshold "$start"
+  [[ "$cur_en" == "1" ]] || write_node battery_adaptive_charge 1
+
+  local got_en got_end got_start
+  got_en="$(read_node battery_adaptive_charge)"
+  got_end="$(read_node charge_control_end_threshold)"
+  got_start="$(read_node charge_control_start_threshold)"
+  if [[ "$got_en" != "1" || "$got_end" != "$end" || "$got_start" != "$start" ]]; then
+    echo "EC readback mismatch: adaptive=$got_en start=$got_start end=$got_end" >&2
+    return 1
+  fi
+}
+
+show_status() {
+  if [[ ! -d "$BAT_DIR" ]]; then
+    echo "Battery sysfs not present: $BAT_DIR"
+    return 0
+  fi
+  load_conf
+  echo "Battery status:      $(read_node status) ($(read_node capacity)%)"
+  echo "Adaptive charge:     $(read_node battery_adaptive_charge) (0=disabled, 1=enabled)"
+  echo "Thresholds (S/E):    $(read_node charge_control_start_threshold)% - $(read_node charge_control_end_threshold)%"
+  echo "Smart charge delay:  $(read_node smart_charge_delay)h"
+  echo "Saved policy:        MODE=$MODE START=$START_PCT END=$END_PCT ($CONF_FILE)"
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+  status)
+    show_status
+    ;;
+  apply)
+    load_conf
+    apply_limit "$MODE" "$START_PCT" "$END_PCT"
+    ;;
+  off|full|100)
+    [[ "$(id -u)" -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+    apply_limit full 0 100
+    save_conf full 0 100
+    echo "Charge limit disabled (full 100% charging)."
+    ;;
+  set)
+    [[ "$(id -u)" -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+    end="${2:-80}"
+    if [[ "$end" == "off" || "$end" == "full" || "$end" -ge 100 ]]; then
+      apply_limit full 0 100
+      save_conf full 0 100
+      echo "Charge limit disabled (full 100% charging)."
+      exit 0
+    fi
+    start="${3:-$((end > 10 ? end - 10 : end - 1))}"
+    apply_limit limit "$start" "$end"
+    save_conf limit "$start" "$end"
+    echo "Charge limit enabled: ${start}%-${end}% (persisted in $CONF_FILE)."
+    ;;
+  *)
+    cat >&2 <<USAGE
+Usage:
+  $0 status                 Show current EC thresholds and battery state
+  $0 set <end> [start]      Limit charging to [start..end]% (e.g. 'set 80' -> 70-80%)
+  $0 off | full             Disable limit and charge to 100%
+  $0 apply                  Re-apply saved policy from $CONF_FILE
+USAGE
+    exit 1
+    ;;
+esac

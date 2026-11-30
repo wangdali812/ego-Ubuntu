@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+
+if [ "${1:-}" = "remove" ]; then
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --global disable gaokun3-jack-watch.service >/dev/null 2>&1 || true
+    systemctl disable \
+      gaokun3-charge-limit.service \
+      gaokun3-thermal-guard.service \
+      gaokun3-power-tune.service \
+      gaokun3-audio-route.service \
+      gk3pend.service \
+      gdm-monitor-sync.service \
+      patch-nvm-bdaddr.service >/dev/null 2>&1 || true
+  fi
+
+  for fpbin in /usr/libexec/fprintd /usr/lib/fprintd/fprintd; do
+    if [ "$(dpkg-divert --listpackage "$fpbin" 2>/dev/null || true)" = "gaokun3-extras" ]; then
+      rm -f "$fpbin"
+      dpkg-divert --package gaokun3-extras --rename --remove "$fpbin" || true
+    fi
+  done
+fi
