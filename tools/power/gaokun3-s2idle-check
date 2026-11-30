@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Diagnostic tool for SC8280XP (gaokun3) deep sleep (s2idle / CX collapse / AOSD)
+# Adapted from vahiru/gaokun-android docs/dev/deep-sleep.md & scripts/perf/standby.sh
+set -euo pipefail
+
+if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+  echo "Note: running without root; debugfs counters (/sys/kernel/debug/qcom_stats) require sudo." >&2
+fi
+
+read_num() {
+  cat "$1" 2>/dev/null || echo "N/A"
+}
+
+cpuidle_s2idle_sum() {
+  local sum=0 v any=0
+  for p in /sys/devices/system/cpu/cpu*/cpuidle/state1/s2idle/usage; do
+    [[ -r "$p" ]] || continue
+    v="$(cat "$p" 2>/dev/null || echo 0)"
+    sum=$((sum + v))
+    any=1
+  done
+  if [[ "$any" -eq 1 ]]; then echo "$sum"; else echo "N/A"; fi
+}
+
+echo "=== Battery & Power Supply ==="
+for ps in /sys/class/power_supply/*; do
+  [[ -d "$ps" ]] || continue
+  name="$(basename "$ps")"
+  ptype="$(read_num "$ps/type")"
+  status="$(read_num "$ps/status")"
+  cap="$(read_num "$ps/capacity")"
+  online="$(read_num "$ps/online")"
+  pnow="$(read_num "$ps/power_now")"
+  if [[ "$ptype" == "Battery" ]]; then
+    echo "  $name: status=$status capacity=${cap}% power_now_uW=$pnow"
+  elif [[ "$online" != "N/A" ]]; then
+    echo "  $name ($ptype): online=$online"
+  fi
+done
+
+echo ""
+echo "=== Suspend Stats ==="
+echo "  success:         $(read_num /sys/power/suspend_stats/success)"
+echo "  fail:            $(read_num /sys/power/suspend_stats/fail)"
+echo "  last_failed_dev: $(read_num /sys/power/suspend_stats/last_failed_dev)"
+echo "  pm_wakeup_irq:   $(read_num /sys/power/pm_wakeup_irq)"
+echo "  cpuidle s2idle state1 usage sum: $(cpuidle_s2idle_sum)"
+
+echo ""
+echo "=== Qualcomm Sleep Stats (DDR / CXSD / AOSD) ==="
+if [[ -d /sys/kernel/debug/qcom_stats ]]; then
+  for item in ddr cxsd aosd slpi adsp cdsp; do
+    f="/sys/kernel/debug/qcom_stats/$item"
+    if [[ -r "$f" ]]; then
+      echo "--- $item ---"
+      cat "$f" | sed 's/^/  /'
+    fi
+  done
+else
+  echo "  /sys/kernel/debug/qcom_stats unavailable (mount debugfs or run with sudo)"
+fi
+
+echo ""
+echo "=== Top Active Wakeup Sources ==="
+if [[ -r /sys/kernel/debug/wakeup_sources ]]; then
+  awk 'NR==1 || $6 > 0 { printf "  %-32s active=%-6s count=%-8s total_ms=%s\n", $1, $2, $3, $7 }' /sys/kernel/debug/wakeup_sources | sort -k4 -nr | head -n 12
+fi

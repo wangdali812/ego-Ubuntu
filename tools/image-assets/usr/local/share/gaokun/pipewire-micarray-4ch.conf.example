@@ -1,0 +1,37 @@
+# Example PipeWire 4-Channel Mic Array + Beamformer configuration for gaokun3
+# To activate:
+#   1. Switch audio route to 4-mic mode:  sudo /usr/local/bin/gaokun3-audio-route.sh --4mic
+#   2. Copy this file to ~/.config/pipewire/pipewire.conf.d/52-gaokun3-micarray.conf
+#   3. Restart PipeWire:  systemctl --user restart pipewire wireplumber
+context.modules = [
+    {   name = libpipewire-module-filter-chain
+        args = {
+            node.description = "Gaokun3 4-Mic Beamformer"
+            media.name       = "Gaokun3 4-Mic Beamformer"
+            filter.graph = {
+                nodes = [
+                    {
+                        type   = ladspa
+                        name   = micarray
+                        plugin = /usr/local/lib/ladspa/gaokun3_micarray.so
+                        label  = gaokun3_micarray
+                    }
+                ]
+            }
+            capture.props = {
+                node.name      = "effect_input.gaokun3_micarray"
+                audio.channels = 4
+                audio.rate     = 48000
+                audio.position = [ FL FR RL RR ]
+                node.passive   = true
+            }
+            playback.props = {
+                node.name      = "effect_output.gaokun3_micarray"
+                media.class    = Audio/Source
+                audio.channels = 2
+                audio.rate     = 48000
+                audio.position = [ FL FR ]
+            }
+        }
+    }
+]

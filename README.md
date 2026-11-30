@@ -42,9 +42,15 @@
 - 用户态 `gk3pend` 服务 (`tools/stylus/`) + 内核启动参数 `usbhid.quirks=0x12d1:0x10b8:0x21000000`：支持磁吸配对/充电与 **HUAWEI M-Pencil 二代 / 三代（HPP3 协议）**。
 - **兼容说明**：**荣耀一代手写笔 / 华为 M-Pencil 一代（CD52, HPP2 协议）** 使用不兼容的旧协议，当前驱动不支持。
 
-### 4. 音频、摄像头、桌面与应用兼容修复
-- **四扬声器 & 四麦克风**：`patches/audio/*` + `HUAWEI-GK-W7X.conf`（功放增益设为安全实测上限 `17` / +1.50 dB，避免超限烧毁风险）+ `gaokun3-audio-route.service` 自动路由。
-- **前后摄像头 (`SoftISP` / `libcamera`)**：保留 Ubuntu 标准 `libcamera` + `gnome-snapshot` 方案，集成 `patches/camera/*` 24MHz Windows 时序与 `huawei-gaokun3-camera-prober` 自动探测前置 (`hi846` / `s5k4h7`) 与后置 (`ov13b10` / `s5k3l6`)。
+### 4. 音频、摄像头、电源调优与桌面专项修复
+- **四扬声器 & SpeakerFX 音效 & 四麦阵列**：
+  - `patches/audio/*` + `HUAWEI-GK-W7X.conf`（功放增益安全上限 `17` / +1.50 dB）+ `gaokun3-audio-route.sh`；
+  - `tools/audio/gaokun3_speakerfx.so` + `/etc/pipewire/pipewire.conf.d/50-gaokun3-speakerfx.conf`（移植自 `vahiru/gaokun-android/speakerfx`：虚拟低音、三频段动态均衡、声场串扰消除与 `-1 dBFS` 前瞻限幅）；
+  - 已对 `audioreach-tplg.bin` 开启 4 路录音通道支持，预置 `hdrec_bf_data.bin` 与 `gaokun3_micarray.so` 波束成形插件，并默认启用 PipeWire WebRTC 回声消除（`51-gaokun3-aec.conf`）。
+- **功耗调度 & 深度睡眠自检**：
+  - `tools/power/gaokun3-power-tune` + `/etc/sysctl.d/99-gaokun3-power.conf`（设置 `sched_util_clamp_min_rt_default=0` 并随插电/电池切换小大核频点）；
+  - `tools/power/gaokun3-s2idle-check`（一键查看 `qcom_stats` 的 `ddr` / `cxsd` / `aosd` 与唤醒源）。
+- **前后摄像头 (`SoftISP` / `libcamera`)**：保留 Ubuntu 标准 `libcamera` + `gnome-snapshot` 方案，集成 `patches/camera/*` 24MHz Windows 时序与 `huawei-gaokun3-camera-prober` 自动探测前置 (`hi846` / `s5k4h7`) 与后置 (`ov13b10` / `s5k3l6`)；另在 `patches/userspace/` 附带 `libcamera` SoftISP 与 `mesa` Turnip 参考补丁。
 - **桌面专项修复**：
   - `/etc/drirc`：修复 QQ / Electron / Chromium 类应用在高通 Freedreno GPU 下的渲染花屏/崩溃。
   - `/etc/udev/rules.d/99-gaokun3-permissions.rules`：开放 `renderD*` 与 `dma_heap` 访问权限以启用硬件视频解码。

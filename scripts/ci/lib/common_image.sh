@@ -10,12 +10,15 @@ install_common_image_assets() {
     "tools/touchscreen-tuner/touchscreen-tune:/usr/local/bin/touchscreen-tune"
     "tools/wifi/ath11k-board-alias.py:/usr/local/bin/ath11k-board-alias.py"
     "tools/image-assets/usr/local/bin/gaokun3-audio-route.sh:/usr/local/bin/gaokun3-audio-route.sh"
+    "tools/power/gaokun3-power-tune:/usr/local/bin/gaokun3-power-tune"
+    "tools/power/gaokun3-s2idle-check:/usr/local/bin/gaokun3-s2idle-check"
   )
   local service_assets=(
     "tools/bluetooth/patch-nvm-bdaddr.service:/etc/systemd/system/patch-nvm-bdaddr.service"
     "tools/monitors/gdm-monitor-sync.service:/etc/systemd/system/gdm-monitor-sync.service"
     "tools/image-assets/etc/systemd/system/gaokun3-audio-route.service:/etc/systemd/system/gaokun3-audio-route.service"
     "tools/stylus/gk3pend.service:/etc/systemd/system/gk3pend.service"
+    "tools/power/gaokun3-power-tune.service:/etc/systemd/system/gaokun3-power-tune.service"
   )
   local data_assets=(
     "tools/audio/sc8280xp.conf:/usr/share/alsa/ucm2/Qualcomm/sc8280xp/sc8280xp.conf"
@@ -25,6 +28,7 @@ install_common_image_assets() {
     "tools/touchscreen-tuner/touchscreen-tune.desktop:/usr/share/applications/touchscreen-tune.desktop"
     "tools/image-assets/usr/local/share/gaokun/monitors.xml:/usr/local/share/gaokun/monitors.xml"
     "tools/image-assets/usr/local/share/gaokun/mpv.conf:/usr/local/share/gaokun/mpv.conf"
+    "tools/image-assets/usr/local/share/gaokun/pipewire-micarray-4ch.conf.example:/usr/local/share/gaokun/pipewire-micarray-4ch.conf.example"
     "tools/image-assets/etc/drirc:/etc/drirc"
   )
   local asset src dest
@@ -33,9 +37,12 @@ install_common_image_assets() {
     "$rootfs_dir/etc/modules-load.d" \
     "$rootfs_dir/etc/modprobe.d" \
     "$rootfs_dir/etc/udev/rules.d" \
+    "$rootfs_dir/etc/sysctl.d" \
+    "$rootfs_dir/etc/pipewire/pipewire.conf.d" \
     "$rootfs_dir/etc/systemd/system" \
     "$rootfs_dir/etc/gaokun" \
     "$rootfs_dir/usr/local/bin" \
+    "$rootfs_dir/usr/local/lib/ladspa" \
     "$rootfs_dir/usr/local/lib/gaokun-touchscreen-tuner" \
     "$rootfs_dir/usr/share/alsa/ucm2/Qualcomm/sc8280xp" \
     "$rootfs_dir/usr/share/applications" \
@@ -49,6 +56,10 @@ install_common_image_assets() {
     "$rootfs_dir/etc/modprobe.d/"
   sudo cp -a "$gaokun_dir/tools/image-assets/etc/udev/rules.d/." \
     "$rootfs_dir/etc/udev/rules.d/"
+  sudo cp -a "$gaokun_dir/tools/image-assets/etc/sysctl.d/." \
+    "$rootfs_dir/etc/sysctl.d/"
+  sudo cp -a "$gaokun_dir/tools/image-assets/etc/pipewire/pipewire.conf.d/." \
+    "$rootfs_dir/etc/pipewire/pipewire.conf.d/"
 
   for asset in "${executable_assets[@]}"; do
     src="${asset%%:*}"

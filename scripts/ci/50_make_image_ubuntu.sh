@@ -53,6 +53,7 @@ install_common_image_assets "$MNT" "$GAOKUN_DIR"
 sudo mkdir -p "$MNT/tmp/gaokun3-src"
 sudo cp -a "$GAOKUN_DIR/tools/fingerprint" "$MNT/tmp/gaokun3-src/"
 sudo cp -a "$GAOKUN_DIR/tools/stylus" "$MNT/tmp/gaokun3-src/"
+sudo cp -a "$GAOKUN_DIR/tools/audio" "$MNT/tmp/gaokun3-src/"
 
 sudo tee "$MNT/etc/fstab" >/dev/null <<EOF
 UUID=${ROOT_UUID}  /         ext4   errors=remount-ro,noatime  0  1
@@ -100,6 +101,7 @@ install -Dm644 /usr/local/share/gaokun/mpv.conf /etc/skel/.config/mpv/mpv.conf
 chown -R user:user /home/user
 
 make -C /tmp/gaokun3-src/fingerprint -j"$(nproc)" install
+make -C /tmp/gaokun3-src/audio -j"$(nproc)" install
 gcc -O2 -Wall -Wextra /tmp/gaokun3-src/stylus/gk3pend.c -lm -o /usr/local/bin/gk3pend
 chmod 0755 /usr/local/bin/gk3pend
 rm -rf /tmp/gaokun3-src
@@ -133,7 +135,7 @@ EOF
 systemctl enable gdm NetworkManager ssh \
   gaokun-fix-x11-unix.service gdm-monitor-sync.service \
   patch-nvm-bdaddr.service gaokun3-audio-route.service \
-  gk3pend.service fprintd.service || true
+  gaokun3-power-tune.service gk3pend.service fprintd.service || true
 
 if [[ -f /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin ]]; then
   python3 /usr/local/bin/ath11k-board-alias.py /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin || true

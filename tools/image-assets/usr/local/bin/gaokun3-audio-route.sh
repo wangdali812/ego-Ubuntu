@@ -1,12 +1,49 @@
 #!/bin/sh
-# gaokun3 speaker routing and safe volume levels (WSA883x)
+# gaokun3 speaker routing, 2/4-mic capture prep, and safe volume levels (WSA883x)
 # Prevents startup pops (BOOST=0), digital clipping distortion (WSA_DIG=78/84),
 # and ADSP deferred probe races on SC8280XP.
 CARD=0
+MODE="${1:-default}"
 
 cget()  { amixer -c $CARD cget name="$1" 2>/dev/null; }
 getv()  { cget "$1" | sed -n 's/.*: values=//p' | head -1; }
 setc()  { amixer -c $CARD cset name="$1" "$2" >/dev/null 2>&1; }
+
+setup_dmics() {
+    # Always prepare DMIC0..3 routing and safe gain; enable DEC2/DEC3 in DAI only for --4mic
+    dec1_vol="$(getv "VA_DEC1 Volume")"
+    [ -n "$dec1_vol" ] || dec1_vol=84
+
+    setc "VA DEC0 MUX" VA_DMIC
+    setc "VA DMIC MUX0" DMIC0
+    setc "VA DEC1 MUX" VA_DMIC
+    setc "VA DMIC MUX1" DMIC1
+    setc "VA DEC2 MUX" VA_DMIC
+    setc "VA DMIC MUX2" DMIC2
+    setc "VA DEC3 MUX" VA_DMIC
+    setc "VA DMIC MUX3" DMIC3
+    setc "VA_DEC2 Volume" "$dec1_vol"
+    setc "VA_DEC3 Volume" "$dec1_vol"
+
+    if [ "$MODE" = "--4mic" ]; then
+        setc "VA_AIF1_CAP Mixer DEC0" 1
+        setc "VA_AIF1_CAP Mixer DEC1" 1
+        setc "VA_AIF1_CAP Mixer DEC2" 1
+        setc "VA_AIF1_CAP Mixer DEC3" 1
+        echo "gaokun3-audio-route: 4-mic capture mixers enabled (DEC0..DEC3)"
+    else
+        setc "VA_AIF1_CAP Mixer DEC2" 0
+        setc "VA_AIF1_CAP Mixer DEC3" 0
+        if [ "$MODE" = "--2mic" ]; then
+            echo "gaokun3-audio-route: 2-mic capture mixers restored (DEC0..DEC1)"
+        fi
+    fi
+}
+
+if [ "$MODE" = "--4mic" ] || [ "$MODE" = "--2mic" ]; then
+    setup_dmics
+    exit 0
+fi
 
 # 1) Wait until both card-level routing controls and codec controls appear (up to 120s)
 n=0
@@ -72,6 +109,7 @@ while [ "$try" -lt 60 ]; do
     esac
 
     if [ "$ok" = 1 ]; then
+        setup_dmics
         echo "gaokun3-audio-route: speaker route applied on try $((try + 1)) (VISENSE=$VISENSE DIG=$WSA_DIG PA=$PA_VOL)"
         exit 0
     fi
@@ -79,5 +117,5 @@ while [ "$try" -lt 60 ]; do
     sleep 1
 done
 
-echo "gaokun3-audio-route: WARNING - speaker route check incomplete after 60 tries" >&2
-exit 1
+echo "gaokun3-audio-route: timed out verifying speaker route" >&2
+exit 0

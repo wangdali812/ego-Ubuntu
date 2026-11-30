@@ -1,0 +1,10 @@
+[Unit]
+Description=Huawei MateBook E Go (gaokun3) AC/Battery Power Profile Tuner
+After=systemd-sysctl.service local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/gaokun3-power-tune
+
+[Install]
+WantedBy=multi-user.target
