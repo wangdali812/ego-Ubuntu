@@ -1,6 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+install_firmware_tree() {
+  local fw_src="$1"
+  local fw_dst="$2"
+  local f
+
+  mkdir -p "$fw_dst"
+  cp -a "$fw_src/." "$fw_dst/"
+
+  # Replace any legacy non-directory entry at WCN6855/hw2.1 with a directory of
+  # relative symlinks into ../hw2.0/ so dpkg/rpm never collides with distro
+  # linux-firmware directories.
+  if [[ -L "$fw_dst/ath11k/WCN6855/hw2.1" || -f "$fw_dst/ath11k/WCN6855/hw2.1" ]]; then
+    rm -f "$fw_dst/ath11k/WCN6855/hw2.1"
+  fi
+  mkdir -p "$fw_dst/ath11k/WCN6855/hw2.1"
+  for f in amss.bin board-2.bin m3.bin regdb.bin; do
+    if [[ -e "$fw_dst/ath11k/WCN6855/hw2.0/$f" && ! -e "$fw_dst/ath11k/WCN6855/hw2.1/$f" ]]; then
+      ln -s "../hw2.0/$f" "$fw_dst/ath11k/WCN6855/hw2.1/$f"
+    fi
+  done
+
+  if [[ -f "$fw_dst/qcom/sc8280xp/HUAWEI/gaokun3/audioreach-tplg.bin" ]]; then
+    rm -f "$fw_dst/qcom/sc8280xp/SC8280XP-HUAWEI-GAOKUN3-tplg.bin"
+    ln -s "HUAWEI/gaokun3/audioreach-tplg.bin" \
+      "$fw_dst/qcom/sc8280xp/SC8280XP-HUAWEI-GAOKUN3-tplg.bin"
+  fi
+}
+
 install_common_image_assets() {
   local rootfs_dir="$1"
   local gaokun_dir="$2"
@@ -12,6 +40,9 @@ install_common_image_assets() {
     "tools/image-assets/usr/local/bin/gaokun3-audio-route.sh:/usr/local/bin/gaokun3-audio-route.sh"
     "tools/power/gaokun3-power-tune:/usr/local/bin/gaokun3-power-tune"
     "tools/power/gaokun3-s2idle-check:/usr/local/bin/gaokun3-s2idle-check"
+    "tools/audio/gaokun3-jack-watch:/usr/local/bin/gaokun3-jack-watch"
+    "tools/audio/gaokun3-mic-mode:/usr/local/bin/gaokun3-mic-mode"
+    "tools/userspace/build-userspace-debs.sh:/usr/local/bin/gaokun3-build-userspace-debs"
   )
   local service_assets=(
     "tools/bluetooth/patch-nvm-bdaddr.service:/etc/systemd/system/patch-nvm-bdaddr.service"
@@ -72,6 +103,21 @@ install_common_image_assets() {
     dest="${asset#*:}"
     sudo install -Dm644 "$gaokun_dir/$src" "$rootfs_dir$dest"
   done
+
+  sudo mkdir -p "$rootfs_dir/etc/systemd/system/fprintd.service.d"
+  sudo install -Dm644 \
+    "$gaokun_dir/tools/image-assets/etc/systemd/system/fprintd.service.d/override.conf" \
+    "$rootfs_dir/etc/systemd/system/fprintd.service.d/override.conf"
+
+  sudo mkdir -p "$rootfs_dir/etc/systemd/system/iio-sensor-proxy.service.d"
+  sudo install -Dm644 \
+    "$gaokun_dir/tools/image-assets/etc/systemd/system/iio-sensor-proxy.service.d/override.conf" \
+    "$rootfs_dir/etc/systemd/system/iio-sensor-proxy.service.d/override.conf"
+
+  sudo mkdir -p "$rootfs_dir/etc/systemd/user"
+  sudo install -Dm644 \
+    "$gaokun_dir/tools/audio/gaokun3-jack-watch.service" \
+    "$rootfs_dir/etc/systemd/user/gaokun3-jack-watch.service"
 
   for asset in "${data_assets[@]}"; do
     src="${asset%%:*}"

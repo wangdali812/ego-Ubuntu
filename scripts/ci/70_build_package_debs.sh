@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+. "$(dirname "$0")/lib/common_image.sh"
+
 : "${GAOKUN_DIR:?missing GAOKUN_DIR}"
 : "${WORKDIR:?missing WORKDIR}"
 : "${ARTIFACT_DIR:?missing ARTIFACT_DIR}"
@@ -26,6 +28,11 @@ mkdir -p "$ARTIFACT_DIR" "$DEB_TOPDIR"
 render_template_to_string() {
   local template_path="$1"
   shift
+
+  if [[ $# -eq 0 ]]; then
+    cat "$template_path"
+    return
+  fi
 
   local sed_args=()
   while [[ $# -gt 0 ]]; do
@@ -60,7 +67,7 @@ build_deb() {
     "@PKGVER@" "$version" \
     "@ARCH@" "$arch" \
     "@PKG_DESC@" "$description" \
-    "@DEPENDS_LINE@" "$depends_line" >"$deb_dir/control"
+    "@DEPENDS_LINE@" "$depends_line" | sed '/^$/d' >"$deb_dir/control"
 
   if [[ -n "$postinst" ]]; then
     cat > "$deb_dir/postinst" <<EOF
@@ -212,7 +219,7 @@ build_firmware_package() {
 
   rm -rf "$firmware_stage"
   mkdir -p "$firmware_stage/lib/firmware" "$firmware_stage/etc/initramfs-tools/hooks"
-  cp -a "$GAOKUN_DIR/firmware/." "$firmware_stage/lib/firmware/"
+  install_firmware_tree "$GAOKUN_DIR/firmware" "$firmware_stage/lib/firmware"
   cp "$GAOKUN_DIR/packaging/deb/linux-firmware-gaokun3/hooks/initramfs-hook.in" \
     "$firmware_stage/etc/initramfs-tools/hooks/gaokun3-firmware"
   chmod 0755 "$firmware_stage/etc/initramfs-tools/hooks/gaokun3-firmware"

@@ -43,12 +43,14 @@ inline int16_t floatToS16(float x) {
     return static_cast<int16_t>(std::lrintf(scaled));
 }
 
+constexpr unsigned long kMaxFrames = 8192;
+
 struct Instance {
     unsigned long sampleRate = 48000;
     LADSPA_Data* ports[PORT_COUNT] = {};
     std::unique_ptr<gaokun::micarray::Beamformer> beamformer;
-    std::vector<int16_t> inBuf;
-    std::vector<int16_t> outBuf;
+    std::vector<int16_t> inBuf = std::vector<int16_t>(kMaxFrames * 4);
+    std::vector<int16_t> outBuf = std::vector<int16_t>(kMaxFrames * 2);
 };
 
 const LADSPA_PortDescriptor kPortDescriptors[PORT_COUNT] = {
@@ -111,21 +113,26 @@ void runPlugin(LADSPA_Handle instance, unsigned long sampleCount) {
         return;
     }
 
-    inst->inBuf.resize(sampleCount * 4);
-    inst->outBuf.resize(sampleCount * 2);
-    for (unsigned long i = 0; i < sampleCount; ++i) {
-        inst->inBuf[i * 4 + 0] = floatToS16(in0[i]);
-        inst->inBuf[i * 4 + 1] = floatToS16(in1[i]);
-        inst->inBuf[i * 4 + 2] = floatToS16(in2[i]);
-        inst->inBuf[i * 4 + 3] = floatToS16(in3[i]);
-    }
-
     static constexpr std::array<size_t, gaokun::micarray::kInputs> kArrayChannels = {1, 3, 2};
-    inst->beamformer->process(inst->inBuf.data(), 4, kArrayChannels, inst->outBuf.data(), sampleCount);
+    unsigned long offset = 0;
+    while (offset < sampleCount) {
+        const unsigned long chunk = std::min(sampleCount - offset, kMaxFrames);
+        for (unsigned long i = 0; i < chunk; ++i) {
+            const unsigned long src = offset + i;
+            inst->inBuf[i * 4 + 0] = floatToS16(in0[src]);
+            inst->inBuf[i * 4 + 1] = floatToS16(in1[src]);
+            inst->inBuf[i * 4 + 2] = floatToS16(in2[src]);
+            inst->inBuf[i * 4 + 3] = floatToS16(in3[src]);
+        }
 
-    for (unsigned long i = 0; i < sampleCount; ++i) {
-        outL[i] = static_cast<LADSPA_Data>(inst->outBuf[i * 2 + 0]) / 32768.0f;
-        outR[i] = static_cast<LADSPA_Data>(inst->outBuf[i * 2 + 1]) / 32768.0f;
+        inst->beamformer->process(inst->inBuf.data(), 4, kArrayChannels, inst->outBuf.data(), chunk);
+
+        for (unsigned long i = 0; i < chunk; ++i) {
+            const unsigned long dst = offset + i;
+            outL[dst] = static_cast<LADSPA_Data>(inst->outBuf[i * 2 + 0]) / 32768.0f;
+            outR[dst] = static_cast<LADSPA_Data>(inst->outBuf[i * 2 + 1]) / 32768.0f;
+        }
+        offset += chunk;
     }
 }
 

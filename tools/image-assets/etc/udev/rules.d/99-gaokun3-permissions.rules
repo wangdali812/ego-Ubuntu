@@ -1,6 +1,6 @@
-# Allow desktop/graphics apps to access Freedreno render nodes & libcamera SoftISP dma_heap cleanly
-SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="render", MODE="0666"
-SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0666"
+# Allow local active session & render/video groups to access Freedreno render nodes & dma_heap safely
+SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="render", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660", TAG+="uaccess"
 
 # Expose Gaokun3 fingerprint TA transport & active stylus cascade slave cleanly
 KERNEL=="gaokun3_fpcmd", OWNER="root", GROUP="root", MODE="0600"

@@ -285,9 +285,17 @@ int cmdDelete(const std::string& target, const std::string& username) {
         return 1;
     }
     UserDatabase db(user, *profile);
-    db.load();
+    if (!db.load()) {
+        std::cerr << "Error: fingerprint template database is corrupted or unreadable.\n";
+        return 1;
+    }
     if (target == "all") {
-        if (!db.clearAll()) {
+        bool had = false;
+        if (!db.clearAll(&had)) {
+            std::cerr << "Error: failed to clear enrolled prints.\n";
+            return 1;
+        }
+        if (!had) {
             std::cout << "No enrolled prints to delete.\n";
             return 0;
         }

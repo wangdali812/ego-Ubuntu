@@ -136,15 +136,19 @@ systemctl enable gdm NetworkManager ssh \
   gaokun-fix-x11-unix.service gdm-monitor-sync.service \
   patch-nvm-bdaddr.service gaokun3-audio-route.service \
   gaokun3-power-tune.service gk3pend.service fprintd.service || true
+systemctl --global enable gaokun3-jack-watch.service || true
 
 if [[ -f /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin ]]; then
-  python3 /usr/local/bin/ath11k-board-alias.py /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin || true
+  ALIAS_TARGET="$(readlink -f /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin)"
+  python3 /usr/local/bin/ath11k-board-alias.py "$ALIAS_TARGET" || true
 elif [[ -f /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin.zst ]]; then
-  zstd -d -f /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin.zst -o /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin
-  if python3 /usr/local/bin/ath11k-board-alias.py /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin; then
-    zstd -f -q --rm /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin -o /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin.zst
+  ALIAS_TARGET="$(readlink -f /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin.zst)"
+  ALIAS_RAW="${ALIAS_TARGET%.zst}"
+  zstd -d -f "$ALIAS_TARGET" -o "$ALIAS_RAW"
+  if python3 /usr/local/bin/ath11k-board-alias.py "$ALIAS_RAW"; then
+    zstd -f -q --rm "$ALIAS_RAW" -o "$ALIAS_TARGET"
   else
-    rm -f /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin
+    rm -f "$ALIAS_RAW"
   fi
 fi
 

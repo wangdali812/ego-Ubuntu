@@ -1,1 +1,4 @@
-depmod -a @KREL@ 2>/dev/null || true
+depmod -a "@KREL@"
+if command -v update-initramfs >/dev/null 2>&1 && [ -e "/boot/initrd.img-@KREL@" ]; then
+  update-initramfs -u -k "@KREL@"
+fi

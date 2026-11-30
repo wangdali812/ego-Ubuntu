@@ -93,7 +93,6 @@ class UserDatabase {
   public:
     UserDatabase(const UserIdentity& user, const SensorProfile& profile)
         : user_(user),
-          profile_(&profile),
           dir_(std::string(kStateRoot) + "/" + std::to_string(user.uid)),
           dbPath_(dir_ + "/gaokun3-templates.db"),
           mapPath_(dir_ + "/fingers.map"),
@@ -101,7 +100,7 @@ class UserDatabase {
 
     bool load() {
         ensureDirs();
-        (void)store_.load();
+        if (!store_.load()) return false;
         loadMap();
         reconcile();
         return true;
@@ -191,13 +190,14 @@ class UserDatabase {
         return save();
     }
 
-    bool clearAll() {
+    bool clearAll(bool* hadPrints = nullptr) {
         bool had = !store_.enrollments.empty() || !idToName_.empty();
+        if (hadPrints) *hadPrints = had;
         store_.enrollments.clear();
         idToName_.clear();
         store_.authenticatorId = 0;
         store_.failures = 0;
-        if (!had) return false;
+        if (!had) return true;
         return save();
     }
 
@@ -277,7 +277,6 @@ class UserDatabase {
     }
 
     UserIdentity user_;
-    const SensorProfile* profile_;
     std::string dir_;
     std::string dbPath_;
     std::string mapPath_;

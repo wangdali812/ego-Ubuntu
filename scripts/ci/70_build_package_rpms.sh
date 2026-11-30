@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+. "$(dirname "$0")/lib/common_image.sh"
+
 : "${GAOKUN_DIR:?missing GAOKUN_DIR}"
 : "${WORKDIR:?missing WORKDIR}"
 : "${ARTIFACT_DIR:?missing ARTIFACT_DIR}"
@@ -184,7 +186,7 @@ build_firmware_rpm() {
 
   rm -rf "$firmware_stage"
   mkdir -p "$firmware_stage/usr/lib/firmware"
-  cp -a "$GAOKUN_DIR/firmware/." "$firmware_stage/usr/lib/firmware/"
+  install_firmware_tree "$GAOKUN_DIR/firmware" "$firmware_stage/usr/lib/firmware"
 
   prepare_tarball "$firmware_tar" "$firmware_stage"
 

@@ -217,9 +217,18 @@ if [ -n "$KREL_EL2" ]; then
         $ROOTFS_DIR/boot/dtb-$KREL_EL2/qcom/
 fi
 
-# 直接复制项目内置的最小固件集
+# 复制项目内置的最小固件集并重建跨平台符号链接别名
 sudo mkdir -p $ROOTFS_DIR/lib/firmware
 sudo cp -r $FW_REPO/. $ROOTFS_DIR/lib/firmware/
+sudo rm -f $ROOTFS_DIR/lib/firmware/ath11k/WCN6855/hw2.1
+sudo mkdir -p $ROOTFS_DIR/lib/firmware/ath11k/WCN6855/hw2.1
+for f in amss.bin board-2.bin m3.bin regdb.bin; do
+    [ -e "$ROOTFS_DIR/lib/firmware/ath11k/WCN6855/hw2.0/$f" ] && \
+        sudo ln -sf "../hw2.0/$f" "$ROOTFS_DIR/lib/firmware/ath11k/WCN6855/hw2.1/$f"
+done
+sudo rm -f $ROOTFS_DIR/lib/firmware/qcom/sc8280xp/SC8280XP-HUAWEI-GAOKUN3-tplg.bin
+sudo ln -sf HUAWEI/gaokun3/audioreach-tplg.bin \
+    $ROOTFS_DIR/lib/firmware/qcom/sc8280xp/SC8280XP-HUAWEI-GAOKUN3-tplg.bin
 
 # 安装项目内的设备专属脚本与服务
 sudo mkdir -p $ROOTFS_DIR/usr/local/bin

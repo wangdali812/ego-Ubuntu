@@ -50,7 +50,10 @@ build_variant() {
   "$src_dir"/scripts/config --file "$out_dir/.config" \
     --disable LOCALVERSION_AUTO \
     --disable VIDEO_QCOM_IRIS \
+    --enable MEDIA_SUPPORT \
+    --enable VIDEO_DEV \
     --module VIDEO_QCOM_VENUS \
+    --module SND_SEQUENCER \
     --enable QCOM_SCM \
     --enable QCOM_QSEECOM \
     --enable GAOKUN3_FPCMD \
@@ -75,6 +78,19 @@ build_variant() {
   fi
 
   make -C "$src_dir" O="$out_dir" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
+  for cfg_expect in \
+    "CONFIG_MEDIA_SUPPORT=y" \
+    "CONFIG_VIDEO_DEV=y" \
+    "CONFIG_VIDEO_HI846=y" \
+    "CONFIG_VIDEO_OV13B10=y" \
+    "CONFIG_VIDEO_QCOM_VENUS=m" \
+    "CONFIG_SND_SEQUENCER=m" \
+    "CONFIG_GAOKUN3_FPCMD=y"; do
+    grep -qx "$cfg_expect" "$out_dir/.config" || {
+      echo "ERROR: expected $cfg_expect in $out_dir/.config after olddefconfig" >&2
+      return 1
+    }
+  done
   make -C "$src_dir" O="$out_dir" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" -j"$(nproc)"
   make -C "$src_dir" O="$out_dir" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" modules_prepare
 }

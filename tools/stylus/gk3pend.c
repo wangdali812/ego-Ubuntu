@@ -705,7 +705,9 @@ static const unsigned char q7d01[40] = {
  * docked and paired again.
  */
 static const unsigned char q0000[] = { 0x07, 0x00, 0x02, 0x00, 0x01, 0x00, 0x11, 0x00 };
+#ifdef __BIONIC__
 static const unsigned char q1500[] = { 0x07, 0x00, 0x02, 0x00, 0x01, 0x15, 0x11, 0x01, 0x00 };
+#endif
 
 static void pen_conn_update(const struct mcu *m);
 

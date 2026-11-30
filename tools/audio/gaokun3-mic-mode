@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Toggle between default 2-mic capture (with WebRTC AEC) and 4-mic beamformer capture.
+set -euo pipefail
+
+EXAMPLE="/usr/local/share/gaokun/pipewire-micarray-4ch.conf.example"
+TARGET="/etc/pipewire/pipewire.conf.d/52-gaokun3-micarray.conf"
+MODE="${1:-}"
+
+case "$MODE" in
+  4mic)
+    /usr/local/bin/gaokun3-audio-route.sh --4mic
+    install -Dm644 "$EXAMPLE" "$TARGET"
+    echo "Enabled 4-mic beamformer PipeWire filter-chain ($TARGET)."
+    echo "Restart user audio session to activate: systemctl --user restart pipewire pipewire-pulse wireplumber"
+    ;;
+  2mic)
+    /usr/local/bin/gaokun3-audio-route.sh --2mic
+    rm -f "$TARGET"
+    echo "Restored default 2-mic capture mode."
+    echo "Restart user audio session to activate: systemctl --user restart pipewire pipewire-pulse wireplumber"
+    ;;
+  *)
+    echo "Usage: $0 {4mic|2mic}" >&2
+    exit 1
+    ;;
+esac

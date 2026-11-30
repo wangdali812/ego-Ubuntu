@@ -18,4 +18,10 @@ for name in install.conf cmdline devicetree; do
 done
 printf 'layout=bls\n' > /etc/kernel/install.conf
 printf 'qcom/@DTB_NAME@\n' > /etc/kernel/devicetree
-update-initramfs -c -k @KREL@ 2>/dev/null || true
+if command -v update-initramfs >/dev/null 2>&1; then
+  if [ -e "/boot/initrd.img-@KREL@" ]; then
+    update-initramfs -u -k "@KREL@"
+  else
+    update-initramfs -c -k "@KREL@"
+  fi
+fi

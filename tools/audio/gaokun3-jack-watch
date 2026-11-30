@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Automatically switch PipeWire default sink between raw hardware output
+# (when headphones/headset are plugged in) and gaokun3 SpeakerFX virtual sink
+# (when internal speakers are active).
+set -u
+
+SPEAKERFX_SINK="effect_input.gaokun3_speakerfx"
+
+pick_alsa_sink() {
+  pactl list short sinks 2>/dev/null | awk '$2 ~ /^alsa_output\./ { print $2; exit }'
+}
+
+has_sink() {
+  local target="$1"
+  pactl list short sinks 2>/dev/null | awk -v t="$target" '$2 == t { found = 1; exit } END { exit (found ? 0 : 1) }'
+}
+
+active_port_for_sink() {
+  local target="$1"
+  pactl list sinks 2>/dev/null | awk -v s="$target" '
+    $1 == "Name:" { in_sink = ($2 == s) }
+    in_sink && /^[[:space:]]*Active Port:/ {
+      sub(/^[[:space:]]*Active Port:[[:space:]]*/, "", $0)
+      print tolower($0)
+      exit
+    }
+  '
+}
+
+sync_route() {
+  local alsa_sink current_default active_port desired
+  alsa_sink="$(pick_alsa_sink)"
+  [[ -n "$alsa_sink" ]] || return 0
+
+  active_port="$(active_port_for_sink "$alsa_sink")"
+  current_default="$(pactl get-default-sink 2>/dev/null || true)"
+  desired="$alsa_sink"
+
+  if [[ "$active_port" != *headphone* && "$active_port" != *headset* ]]; then
+    if has_sink "$SPEAKERFX_SINK"; then
+      desired="$SPEAKERFX_SINK"
+    fi
+  fi
+
+  if [[ -n "$desired" && "$current_default" != "$desired" ]]; then
+    pactl set-default-sink "$desired" >/dev/null 2>&1 || true
+  fi
+}
+
+command -v pactl >/dev/null 2>&1 || exit 0
+
+for _ in $(seq 1 30); do
+  if [[ -n "$(pick_alsa_sink)" ]]; then
+    break
+  fi
+  sleep 1
+done
+sync_route
+
+pactl subscribe 2>/dev/null | while IFS= read -r line; do
+  case "$line" in
+    *"on sink"*|*"on card"*)
+      sync_route
+      ;;
+  esac
+done

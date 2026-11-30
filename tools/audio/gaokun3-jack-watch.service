@@ -1,0 +1,13 @@
+[Unit]
+Description=Gaokun3 Automatic Headphone Bypass / SpeakerFX Sink Switcher
+After=pipewire.service pipewire-pulse.service wireplumber.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/gaokun3-jack-watch
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

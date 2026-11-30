@@ -16,8 +16,21 @@ ZST_FILE="$ARTIFACT_DIR/${IMAGE_BASENAME}.zst"
 RELEASE_BODY_FILE="$ARTIFACT_DIR/release-body.md"
 SPLIT_THRESHOLD_BYTES=$((2 * 1024 * 1024 * 1024))
 
-cp "$IMAGE_FILE" "$ARTIFACT_DIR/"
-zstd -T0 -9 "$ARTIFACT_DIR/$IMAGE_BASENAME" -o "$ZST_FILE"
+if [ -n "${ROOTFS_DIR:-}" ] && [ -d "${ROOTFS_DIR:-}" ]; then
+  sudo rm -rf "$ROOTFS_DIR"
+fi
+
+mkdir -p "$ARTIFACT_DIR"
+IMAGE_ALLOC_MIB="$(du -BM --block-size=1M "$IMAGE_FILE" | awk '{print $1}')"
+AVAIL_MIB="$(df -BM --output=avail "$ARTIFACT_DIR" | tail -n 1 | tr -d '[:space:]M')"
+REQUIRED_MIB=$((IMAGE_ALLOC_MIB + 1024))
+if [ "${AVAIL_MIB:-0}" -lt "$REQUIRED_MIB" ]; then
+  echo "Insufficient free disk space in $ARTIFACT_DIR: ${AVAIL_MIB} MiB available, need at least ${REQUIRED_MIB} MiB" >&2
+  exit 1
+fi
+
+zstd -T0 -9 "$IMAGE_FILE" -o "$ZST_FILE"
+rm -f "$IMAGE_FILE"
 
 if [ "$(stat -c '%s' "$ZST_FILE")" -lt "$SPLIT_THRESHOLD_BYTES" ]; then
   PACKAGE_GLOB="${IMAGE_BASENAME}.zst"

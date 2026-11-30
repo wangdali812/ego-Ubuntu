@@ -243,12 +243,14 @@ jobs:
               '"$DESKTOP_ENVIRONMENT"' \
               fonts-noto-cjk fonts-noto-color-emoji \
               gstreamer1.0-libav gstreamer1.0-plugins-ugly \
-              alsa-utils pipewire-alsa \
+              alsa-utils pipewire-alsa pulseaudio-utils \
               '"$EXTRA_PACKAGES"'
 
-            if apt-cache show pipewire-libcamera >/dev/null 2>&1; then
-              apt-get install -y pipewire-libcamera || true
-            fi
+            for opt_pkg in pipewire-libcamera qrtr-tools protection-domain-mapper; do
+              if apt-cache show "$opt_pkg" >/dev/null 2>&1; then
+                apt-get install -y "$opt_pkg" || true
+              fi
+            done
 
             if dpkg --compare-versions "${UBUNTU_RELEASE}" gt "25.10"; then
                 # We use ptyxis instead of gnome-terminal
@@ -300,6 +302,7 @@ jobs:
         run: |
           chmod +x scripts/ci/50_make_image_ubuntu.sh
           scripts/ci/50_make_image_ubuntu.sh
+          sudo rm -rf "$ROOTFS_DIR"
 
       - name: Package image and generate release info
         id: package
