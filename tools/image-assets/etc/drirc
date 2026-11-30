@@ -1,0 +1,70 @@
+<?xml version="1.0" standalone="yes"?>
+<!DOCTYPE driconf [
+   <!ELEMENT driconf      (device+)>
+   <!ELEMENT device       (application | engine)+>
+   <!ATTLIST device       driver CDATA #IMPLIED
+                          device CDATA #IMPLIED>
+   <!ELEMENT application  (option+)>
+   <!ATTLIST application  name CDATA #REQUIRED
+                          executable CDATA #IMPLIED
+                          executable_regexp CDATA #IMPLIED
+                          sha1 CDATA #IMPLIED
+                          application_name_match CDATA #IMPLIED
+                          application_versions CDATA #IMPLIED>
+   <!ELEMENT engine       (option+)>
+   <!ATTLIST engine       engine_name_match CDATA #REQUIRED
+                          engine_versions CDATA #IMPLIED>
+   <!ELEMENT option       EMPTY>
+   <!ATTLIST option       name CDATA #REQUIRED
+                          value CDATA #REQUIRED>
+]>
+
+<!-- Gaokun3 (Adreno 690 / freedreno msm) desktop OpenGL/ANGLE workarounds -->
+<driconf>
+    <device driver="msm">
+        <!--
+            ANGLE + Skia hits a broken path when vendor is freedreno on Chromium/Electron apps
+            (causes QQ / WeChat / Chromium / VS Code / Obsidian GPU process freezes).
+            Spoofing force_gl_vendor avoids the broken codepath cleanly with GPU acceleration kept on.
+        -->
+        <application name="Chromium" executable="chromium">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="Chromium Browser" executable="chromium-browser">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="Chrome" executable="chrome">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="VS Code" executable="code">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="Element" executable="element-desktop">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="QQ" executable="qq">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="QQ Linux" executable="linuxqq">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="WeChat" executable="wechat">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="Weixin" executable="weixin">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="QQ Music" executable="qqmusic">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="Obsidian" executable="obsidian">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="Feishu" executable="feishu">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+        <application name="DingTalk" executable="dingtalk">
+            <option name="force_gl_vendor" value="angleisbroken" />
+        </application>
+    </device>
+</driconf>

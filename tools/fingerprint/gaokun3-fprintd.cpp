@@ -1,0 +1,826 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "Core.h"
+#include "Transport.h"
+#include "linux_store.hpp"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <systemd/sd-bus.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <iostream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using namespace gaokun3;
+using namespace gaokun3::linux_fp;
+
+constexpr const char* kBusName = "net.reactivated.Fprint";
+constexpr const char* kManagerPath = "/net/reactivated/Fprint/Manager";
+constexpr const char* kManagerIface = "net.reactivated.Fprint.Manager";
+constexpr const char* kDevicePath = "/net/reactivated/Fprint/Device/0";
+constexpr const char* kDeviceIface = "net.reactivated.Fprint.Device";
+
+constexpr const char* kErrClaimDevice = "net.reactivated.Fprint.Error.ClaimDevice";
+constexpr const char* kErrAlreadyInUse = "net.reactivated.Fprint.Error.AlreadyInUse";
+constexpr const char* kErrInternal = "net.reactivated.Fprint.Error.Internal";
+constexpr const char* kErrPermissionDenied = "net.reactivated.Fprint.Error.PermissionDenied";
+constexpr const char* kErrNoEnrolledPrints = "net.reactivated.Fprint.Error.NoEnrolledPrints";
+constexpr const char* kErrNoSuchDevice = "net.reactivated.Fprint.Error.NoSuchDevice";
+constexpr const char* kErrInvalidFingername = "net.reactivated.Fprint.Error.InvalidFingername";
+constexpr const char* kErrPrintNoMatch = "net.reactivated.Fprint.Error.NoPrintsMatch";
+
+std::atomic<bool> g_quit{false};
+
+void handleSignal(int) {
+    g_quit.store(true);
+}
+
+struct BusEvent {
+    enum class Type {
+        kEnrollStatus,
+        kVerifyStatus,
+        kVerifyFingerSelected,
+        kPropsChanged,
+    };
+    Type type;
+    std::string str;
+    bool done = false;
+    bool fingerPresent = false;
+    bool fingerNeeded = false;
+};
+
+struct DaemonState {
+    const SensorProfile* profile = nullptr;
+    bool hasDeviceNode = false;
+    std::string deviceName;
+
+    sd_bus* bus = nullptr;
+    int notifyFds[2] = {-1, -1};
+
+    std::mutex eventMu;
+    std::deque<BusEvent> events;
+
+    bool claimed = false;
+    std::string claimedSender;
+    UserIdentity claimedUser;
+
+    std::atomic<bool> workerRunning{false};
+    std::atomic<bool> cancelWorker{false};
+    std::thread workerThread;
+
+    std::atomic<bool> fingerPresent{false};
+    std::atomic<bool> fingerNeeded{false};
+    std::mutex lockMu;
+    Lockout lockout{30000};
+
+    bool deviceAvailable() const {
+        return profile != nullptr && access("/dev/gaokun3_fpcmd", R_OK | W_OK) == 0;
+    }
+
+    void pushEvent(BusEvent ev) {
+        {
+            std::lock_guard<std::mutex> lk(eventMu);
+            events.push_back(std::move(ev));
+        }
+        uint8_t b = 1;
+        ssize_t r = write(notifyFds[1], &b, 1);
+        (void)r;
+    }
+
+    void setFingerState(bool present, bool needed) {
+        bool oldP = fingerPresent.exchange(present);
+        bool oldN = fingerNeeded.exchange(needed);
+        if (oldP != present || oldN != needed) {
+            BusEvent ev;
+            ev.type = BusEvent::Type::kPropsChanged;
+            ev.fingerPresent = present;
+            ev.fingerNeeded = needed;
+            pushEvent(std::move(ev));
+        }
+    }
+
+    void stopWorker() {
+        cancelWorker.store(true);
+        if (workerThread.joinable()) {
+            workerThread.join();
+        }
+        workerRunning.store(false);
+        cancelWorker.store(false);
+        setFingerState(false, false);
+    }
+
+    void releaseClaim() {
+        stopWorker();
+        claimed = false;
+        claimedSender.clear();
+        claimedUser = UserIdentity{};
+    }
+};
+
+DaemonState g_state;
+
+int64_t monotonicMs() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+bool getSenderUid(sd_bus_message* m, uid_t* outUid) {
+    sd_bus_creds* creds = nullptr;
+    int r = sd_bus_query_sender_creds(m, SD_BUS_CREDS_EUID | SD_BUS_CREDS_AUGMENT, &creds);
+    if (r < 0 || !creds) return false;
+    uid_t uid = static_cast<uid_t>(-1);
+    r = sd_bus_creds_get_euid(creds, &uid);
+    sd_bus_creds_unref(creds);
+    if (r < 0) return false;
+    *outUid = uid;
+    return true;
+}
+
+bool resolveTargetUser(sd_bus_message* m, const char* requested, UserIdentity* out) {
+    if (requested && requested[0] != '\0') {
+        return resolveUser(requested, out);
+    }
+    uid_t uid = 0;
+    if (!getSenderUid(m, &uid)) return false;
+    return resolveUid(uid, out);
+}
+
+bool isGreeterUsername(const std::string& name) {
+    return name == "gdm" || name == "Debian-gdm" || name == "lightdm" || name == "sddm";
+}
+
+bool callerAuthorized(sd_bus_message* m, const UserIdentity& target, bool readOnlyList) {
+    uid_t callerUid = static_cast<uid_t>(-1);
+    if (!getSenderUid(m, &callerUid)) return false;
+    if (callerUid == 0 || callerUid == target.uid) return true;
+    if (readOnlyList) {
+        UserIdentity caller;
+        if (resolveUid(callerUid, &caller) && isGreeterUsername(caller.username)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool checkClaimedBySender(sd_bus_message* m, sd_bus_error* retError) {
+    const char* sender = sd_bus_message_get_sender(m);
+    if (!g_state.claimed) {
+        sd_bus_error_set(retError, kErrClaimDevice, "Device is not claimed");
+        return false;
+    }
+    if (!sender || g_state.claimedSender != sender) {
+        sd_bus_error_set(retError, kErrClaimDevice, "Device is claimed by another client");
+        return false;
+    }
+    return true;
+}
+
+bool waitFinger(Transport& transport, bool wantPresent, int timeoutMs) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (!g_quit.load() && !g_state.cancelWorker.load()) {
+        uint8_t st = 0;
+        if (transport.status(&st)) {
+            bool present = (st != 0);
+            g_state.setFingerState(present, true);
+            if (present == wantPresent) return true;
+        }
+        if (timeoutMs >= 0 && std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return false;
+}
+
+void runEnrollWorker(UserIdentity user, std::string finger) {
+    Transport transport(*g_state.profile);
+    if (!transport.start()) {
+        std::cerr << "gaokun3-fprintd: Transport::start failed during enroll (errno="
+                  << errno << ": " << strerror(errno) << ")\n";
+        g_state.setFingerState(false, false);
+        g_state.pushEvent({BusEvent::Type::kEnrollStatus, "enroll-unknown-error", true, false, false});
+        g_state.workerRunning.store(false);
+        return;
+    }
+
+    Frames taken;
+    g_state.setFingerState(false, true);
+    while (taken.size() < kStages && !g_quit.load() && !g_state.cancelWorker.load()) {
+        if (!waitFinger(transport, true, 60000)) {
+            break;
+        }
+        if (g_quit.load() || g_state.cancelWorker.load()) break;
+
+        Gaokun3Frame frame{};
+        bool usable = false;
+        if (!transport.capture(&frame, &usable)) {
+            transport.stop();
+            g_state.setFingerState(false, false);
+            g_state.pushEvent({BusEvent::Type::kEnrollStatus, "enroll-failed", true, false, false});
+            g_state.workerRunning.store(false);
+            return;
+        }
+
+        if (!usable) {
+            g_state.pushEvent({BusEvent::Type::kEnrollStatus, "enroll-retry-scan", false, true, true});
+        } else {
+            switch (checkEnrollFrame(frame, taken)) {
+                case EnrollFrame::kTake:
+                    taken.push_back(frame);
+                    if (taken.size() < kStages) {
+                        g_state.pushEvent(
+                            {BusEvent::Type::kEnrollStatus, "enroll-stage-passed", false, true, true});
+                    }
+                    break;
+                case EnrollFrame::kPartial:
+                    g_state.pushEvent(
+                        {BusEvent::Type::kEnrollStatus, "enroll-finger-not-centered", false, true, true});
+                    break;
+                case EnrollFrame::kRepeat:
+                    g_state.pushEvent(
+                        {BusEvent::Type::kEnrollStatus, "enroll-retry-scan", false, true, true});
+                    break;
+            }
+        }
+
+        if (taken.size() < kStages && !g_quit.load() && !g_state.cancelWorker.load()) {
+            (void)waitFinger(transport, false, 15000);
+        }
+    }
+
+    transport.stop();
+    g_state.setFingerState(false, false);
+
+    if (g_quit.load() || g_state.cancelWorker.load()) {
+        g_state.workerRunning.store(false);
+        return;
+    }
+
+    if (taken.size() < kStages) {
+        g_state.pushEvent({BusEvent::Type::kEnrollStatus, "enroll-failed", true, false, false});
+        g_state.workerRunning.store(false);
+        return;
+    }
+
+    UserDatabase db(user, *g_state.profile);
+    db.load();
+    if (!db.upsertFinger(finger, std::move(taken))) {
+        g_state.pushEvent({BusEvent::Type::kEnrollStatus, "enroll-failed", true, false, false});
+        g_state.workerRunning.store(false);
+        return;
+    }
+
+    g_state.pushEvent({BusEvent::Type::kEnrollStatus, "enroll-completed", true, false, false});
+    g_state.workerRunning.store(false);
+}
+
+void runVerifyWorker(UserIdentity user, std::string requestedFinger) {
+    UserDatabase db(user, *g_state.profile);
+    db.load();
+    if (db.store().enrollments.empty()) {
+        g_state.pushEvent({BusEvent::Type::kVerifyStatus, "verify-unknown-error", true, false, false});
+        g_state.workerRunning.store(false);
+        return;
+    }
+
+    int32_t filterId = -1;
+    if (!requestedFinger.empty() && requestedFinger != "any") {
+        filterId = db.idForFinger(requestedFinger);
+        if (filterId < 0) {
+            g_state.pushEvent({BusEvent::Type::kVerifyStatus, "verify-unknown-error", true, false, false});
+            g_state.workerRunning.store(false);
+            return;
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(g_state.lockMu);
+        int64_t rem = g_state.lockout.remaining(db.store().failures, monotonicMs());
+        if (rem > 0) {
+            g_state.pushEvent({BusEvent::Type::kVerifyStatus, "verify-unknown-error", true, false, false});
+            g_state.workerRunning.store(false);
+            return;
+        }
+    }
+
+    prepare(db.store().enrollments);
+
+    Transport transport(*g_state.profile);
+    if (!transport.start()) {
+        std::cerr << "gaokun3-fprintd: Transport::start failed during verify (errno="
+                  << errno << ": " << strerror(errno) << ")\n";
+        g_state.pushEvent({BusEvent::Type::kVerifyStatus, "verify-unknown-error", true, false, false});
+        g_state.workerRunning.store(false);
+        return;
+    }
+
+    g_state.setFingerState(false, true);
+    while (!g_quit.load() && !g_state.cancelWorker.load()) {
+        if (!waitFinger(transport, true, 60000)) {
+            if (!g_quit.load() && !g_state.cancelWorker.load()) {
+                g_state.pushEvent({BusEvent::Type::kVerifyStatus, "verify-no-match", true, false, false});
+            }
+            break;
+        }
+        if (g_quit.load() || g_state.cancelWorker.load()) break;
+
+        Gaokun3Frame frame{};
+        bool usable = false;
+        if (!transport.capture(&frame, &usable)) {
+            g_state.pushEvent({BusEvent::Type::kVerifyStatus, "verify-unknown-error", true, false, false});
+            break;
+        }
+        if (!usable) {
+            g_state.pushEvent({BusEvent::Type::kVerifyStatus, "verify-retry-scan", false, true, true});
+            (void)waitFinger(transport, false, 15000);
+            continue;
+        }
+
+        FrameFeatures probe(frame);
+        float bestScore = -1.0f;
+        float bestSingle = 0.0f;
+        size_t bestIdx = 0;
+        for (size_t i = 0; i < db.store().enrollments.size(); ++i) {
+            const auto& e = db.store().enrollments[i];
+            if (filterId > 0 && e.id != filterId) continue;
+            float single = 0.0f;
+            float s = score(probe, e, &single, 4);
+            if (s > bestScore) {
+                bestScore = s;
+                bestSingle = single;
+                bestIdx = i;
+            }
+        }
+
+        if (bestScore >= kMatchThreshold) {
+            auto& matched = db.store().enrollments[bestIdx];
+            if (shouldLearn(probe, matched, bestScore, bestSingle, 4)) {
+                learn(matched, frame);
+            }
+            db.store().failures = 0;
+            {
+                std::lock_guard<std::mutex> lk(g_state.lockMu);
+                g_state.lockout.reset();
+            }
+            (void)db.save();
+            g_state.pushEvent({BusEvent::Type::kVerifyStatus, "verify-match", true, true, false});
+            break;
+        }
+
+        db.store().failures++;
+        (void)db.save();
+        g_state.pushEvent({BusEvent::Type::kVerifyStatus, "verify-no-match", true, true, false});
+        break;
+    }
+
+    transport.stop();
+    g_state.setFingerState(false, false);
+    g_state.workerRunning.store(false);
+}
+
+int methodGetDevices(sd_bus_message* m, void*, sd_bus_error*) {
+    sd_bus_message* reply = nullptr;
+    int r = sd_bus_message_new_method_return(m, &reply);
+    if (r < 0) return r;
+    r = sd_bus_message_open_container(reply, 'a', "o");
+    if (r < 0) {
+        sd_bus_message_unref(reply);
+        return r;
+    }
+    if (g_state.deviceAvailable()) {
+        r = sd_bus_message_append(reply, "o", kDevicePath);
+        if (r < 0) {
+            sd_bus_message_unref(reply);
+            return r;
+        }
+    }
+    r = sd_bus_message_close_container(reply);
+    if (r < 0) {
+        sd_bus_message_unref(reply);
+        return r;
+    }
+    r = sd_bus_send(nullptr, reply, nullptr);
+    sd_bus_message_unref(reply);
+    return r;
+}
+
+int methodGetDefaultDevice(sd_bus_message* m, void*, sd_bus_error* retError) {
+    if (!g_state.deviceAvailable()) {
+        return sd_bus_error_set(retError, kErrNoSuchDevice, "No gaokun3 fingerprint sensor detected");
+    }
+    return sd_bus_reply_method_return(m, "o", kDevicePath);
+}
+
+int methodListEnrolledFingers(sd_bus_message* m, void*, sd_bus_error* retError) {
+    const char* username = nullptr;
+    int r = sd_bus_message_read(m, "s", &username);
+    if (r < 0) return r;
+
+    UserIdentity target;
+    if (!resolveTargetUser(m, username, &target)) {
+        return sd_bus_error_set(retError, SD_BUS_ERROR_INVALID_ARGS, "Unknown user");
+    }
+    if (!callerAuthorized(m, target, true)) {
+        return sd_bus_error_set(retError, kErrPermissionDenied, "Not authorized to list prints");
+    }
+    if (!g_state.profile) {
+        return sd_bus_error_set(retError, kErrNoSuchDevice, "No fingerprint sensor");
+    }
+
+    UserDatabase db(target, *g_state.profile);
+    db.load();
+    auto names = db.enrolledFingerNames();
+    if (names.empty()) {
+        return sd_bus_error_set(retError, kErrNoEnrolledPrints, "Failed to discover prints");
+    }
+
+    sd_bus_message* reply = nullptr;
+    r = sd_bus_message_new_method_return(m, &reply);
+    if (r < 0) return r;
+    r = sd_bus_message_open_container(reply, 'a', "s");
+    if (r < 0) {
+        sd_bus_message_unref(reply);
+        return r;
+    }
+    for (const auto& name : names) {
+        r = sd_bus_message_append(reply, "s", name.c_str());
+        if (r < 0) {
+            sd_bus_message_unref(reply);
+            return r;
+        }
+    }
+    r = sd_bus_message_close_container(reply);
+    if (r < 0) {
+        sd_bus_message_unref(reply);
+        return r;
+    }
+    r = sd_bus_send(nullptr, reply, nullptr);
+    sd_bus_message_unref(reply);
+    return r;
+}
+
+int methodDeleteEnrolledFingers(sd_bus_message* m, void*, sd_bus_error* retError) {
+    const char* username = nullptr;
+    int r = sd_bus_message_read(m, "s", &username);
+    if (r < 0) return r;
+
+    UserIdentity target;
+    if (!resolveTargetUser(m, username, &target)) {
+        return sd_bus_error_set(retError, SD_BUS_ERROR_INVALID_ARGS, "Unknown user");
+    }
+    if (!callerAuthorized(m, target, false)) {
+        return sd_bus_error_set(retError, kErrPermissionDenied, "Not authorized to delete prints");
+    }
+    if (!g_state.profile) {
+        return sd_bus_error_set(retError, kErrNoSuchDevice, "No fingerprint sensor");
+    }
+    if (g_state.workerRunning.load()) {
+        return sd_bus_error_set(retError, kErrAlreadyInUse, "Device operation in progress");
+    }
+
+    UserDatabase db(target, *g_state.profile);
+    db.load();
+    (void)db.clearAll();
+    return sd_bus_reply_method_return(m, "");
+}
+
+int methodDeleteEnrolledFingers2(sd_bus_message* m, void*, sd_bus_error* retError) {
+    if (!checkClaimedBySender(m, retError)) return -EACCES;
+    if (g_state.workerRunning.load()) {
+        return sd_bus_error_set(retError, kErrAlreadyInUse, "Device operation in progress");
+    }
+    UserDatabase db(g_state.claimedUser, *g_state.profile);
+    db.load();
+    (void)db.clearAll();
+    return sd_bus_reply_method_return(m, "");
+}
+
+int methodDeleteEnrolledFinger(sd_bus_message* m, void*, sd_bus_error* retError) {
+    if (!checkClaimedBySender(m, retError)) return -EACCES;
+    const char* finger = nullptr;
+    int r = sd_bus_message_read(m, "s", &finger);
+    if (r < 0) return r;
+    if (!finger || !isValidFingerName(finger)) {
+        return sd_bus_error_set(retError, kErrInvalidFingername, "Invalid finger name");
+    }
+    if (g_state.workerRunning.load()) {
+        return sd_bus_error_set(retError, kErrAlreadyInUse, "Device operation in progress");
+    }
+    UserDatabase db(g_state.claimedUser, *g_state.profile);
+    db.load();
+    if (!db.removeFinger(finger)) {
+        return sd_bus_error_set(retError, kErrNoEnrolledPrints, "Finger not enrolled");
+    }
+    return sd_bus_reply_method_return(m, "");
+}
+
+int methodClaim(sd_bus_message* m, void*, sd_bus_error* retError) {
+    if (!g_state.deviceAvailable()) {
+        return sd_bus_error_set(retError, kErrNoSuchDevice, "No fingerprint sensor detected");
+    }
+    const char* username = nullptr;
+    int r = sd_bus_message_read(m, "s", &username);
+    if (r < 0) return r;
+
+    UserIdentity target;
+    if (!resolveTargetUser(m, username, &target)) {
+        return sd_bus_error_set(retError, SD_BUS_ERROR_INVALID_ARGS, "Unknown user");
+    }
+    if (!callerAuthorized(m, target, false)) {
+        return sd_bus_error_set(retError, kErrPermissionDenied, "Not authorized to claim device");
+    }
+    const char* sender = sd_bus_message_get_sender(m);
+    if (!sender) {
+        return sd_bus_error_set(retError, kErrInternal, "Missing D-Bus sender");
+    }
+    if (g_state.claimed) {
+        return sd_bus_error_set(retError, kErrAlreadyInUse, "Device already claimed");
+    }
+
+    g_state.claimed = true;
+    g_state.claimedSender = sender;
+    g_state.claimedUser = std::move(target);
+    return sd_bus_reply_method_return(m, "");
+}
+
+int methodRelease(sd_bus_message* m, void*, sd_bus_error* retError) {
+    if (!checkClaimedBySender(m, retError)) return -EACCES;
+    g_state.releaseClaim();
+    return sd_bus_reply_method_return(m, "");
+}
+
+int methodEnrollStart(sd_bus_message* m, void*, sd_bus_error* retError) {
+    if (!checkClaimedBySender(m, retError)) return -EACCES;
+    const char* finger = nullptr;
+    int r = sd_bus_message_read(m, "s", &finger);
+    if (r < 0) return r;
+    if (!finger || !isValidFingerName(finger)) {
+        return sd_bus_error_set(retError, kErrInvalidFingername, "Invalid finger name");
+    }
+    if (g_state.workerRunning.load()) {
+        return sd_bus_error_set(retError, kErrAlreadyInUse, "Operation already in progress");
+    }
+
+    UserDatabase db(g_state.claimedUser, *g_state.profile);
+    db.load();
+    if (db.allocateId(finger) < 0) {
+        return sd_bus_error_set(retError, kErrInternal, "Maximum enrolled fingers reached (5)");
+    }
+
+    if (g_state.workerThread.joinable()) g_state.workerThread.join();
+    g_state.cancelWorker.store(false);
+    g_state.workerRunning.store(true);
+    std::string fingerStr(finger);
+    UserIdentity user = g_state.claimedUser;
+    g_state.workerThread = std::thread([user, fingerStr]() { runEnrollWorker(user, fingerStr); });
+    return sd_bus_reply_method_return(m, "");
+}
+
+int methodEnrollStop(sd_bus_message* m, void*, sd_bus_error* retError) {
+    if (!checkClaimedBySender(m, retError)) return -EACCES;
+    g_state.stopWorker();
+    return sd_bus_reply_method_return(m, "");
+}
+
+int methodVerifyStart(sd_bus_message* m, void*, sd_bus_error* retError) {
+    if (!checkClaimedBySender(m, retError)) return -EACCES;
+    const char* finger = nullptr;
+    int r = sd_bus_message_read(m, "s", &finger);
+    if (r < 0) return r;
+    std::string fingerStr = finger ? finger : "";
+    if (!fingerStr.empty() && fingerStr != "any" && !isValidFingerName(fingerStr)) {
+        return sd_bus_error_set(retError, kErrInvalidFingername, "Invalid finger name");
+    }
+    if (g_state.workerRunning.load()) {
+        return sd_bus_error_set(retError, kErrAlreadyInUse, "Operation already in progress");
+    }
+
+    UserDatabase db(g_state.claimedUser, *g_state.profile);
+    db.load();
+    if (db.store().enrollments.empty()) {
+        return sd_bus_error_set(retError, kErrNoEnrolledPrints, "No enrolled prints");
+    }
+    if (!fingerStr.empty() && fingerStr != "any" && db.idForFinger(fingerStr) < 0) {
+        return sd_bus_error_set(retError, kErrPrintNoMatch, "Requested finger is not enrolled");
+    }
+
+    std::string selected = fingerStr.empty() ? "any" : fingerStr;
+    sd_bus_emit_signal(g_state.bus, kDevicePath, kDeviceIface, "VerifyFingerSelected", "s",
+                       selected.c_str());
+
+    if (g_state.workerThread.joinable()) g_state.workerThread.join();
+    g_state.cancelWorker.store(false);
+    g_state.workerRunning.store(true);
+    UserIdentity user = g_state.claimedUser;
+    g_state.workerThread = std::thread([user, selected]() { runVerifyWorker(user, selected); });
+    return sd_bus_reply_method_return(m, "");
+}
+
+int methodVerifyStop(sd_bus_message* m, void*, sd_bus_error* retError) {
+    if (!checkClaimedBySender(m, retError)) return -EACCES;
+    g_state.stopWorker();
+    return sd_bus_reply_method_return(m, "");
+}
+
+int propName(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
+    return sd_bus_message_append(reply, "s", g_state.deviceName.c_str());
+}
+
+int propNumStages(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
+    return sd_bus_message_append(reply, "i", static_cast<int32_t>(kStages));
+}
+
+int propScanType(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
+    return sd_bus_message_append(reply, "s", "press");
+}
+
+int propFingerPresent(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
+    return sd_bus_message_append(reply, "b", g_state.fingerPresent.load() ? 1 : 0);
+}
+
+int propFingerNeeded(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
+    return sd_bus_message_append(reply, "b", g_state.fingerNeeded.load() ? 1 : 0);
+}
+
+int onNameOwnerChanged(sd_bus_message* m, void*, sd_bus_error*) {
+    const char* name = nullptr;
+    const char* oldOwner = nullptr;
+    const char* newOwner = nullptr;
+    if (sd_bus_message_read(m, "sss", &name, &oldOwner, &newOwner) < 0) return 0;
+    if (g_state.claimed && oldOwner && (!newOwner || newOwner[0] == '\0') &&
+        g_state.claimedSender == oldOwner) {
+        g_state.releaseClaim();
+    }
+    return 0;
+}
+
+void flushEvents() {
+    uint8_t sink[64];
+    while (read(g_state.notifyFds[0], sink, sizeof(sink)) > 0) {
+    }
+    std::deque<BusEvent> batch;
+    {
+        std::lock_guard<std::mutex> lk(g_state.eventMu);
+        batch.swap(g_state.events);
+    }
+    for (const auto& ev : batch) {
+        switch (ev.type) {
+            case BusEvent::Type::kEnrollStatus:
+                sd_bus_emit_signal(g_state.bus, kDevicePath, kDeviceIface, "EnrollStatus", "sb",
+                                   ev.str.c_str(), ev.done ? 1 : 0);
+                break;
+            case BusEvent::Type::kVerifyStatus:
+                sd_bus_emit_signal(g_state.bus, kDevicePath, kDeviceIface, "VerifyStatus", "sb",
+                                   ev.str.c_str(), ev.done ? 1 : 0);
+                break;
+            case BusEvent::Type::kVerifyFingerSelected:
+                sd_bus_emit_signal(g_state.bus, kDevicePath, kDeviceIface, "VerifyFingerSelected", "s",
+                                   ev.str.c_str());
+                break;
+            case BusEvent::Type::kPropsChanged:
+                sd_bus_emit_properties_changed(g_state.bus, kDevicePath, kDeviceIface,
+                                               "finger-present", "finger-needed", nullptr);
+                break;
+        }
+    }
+}
+
+const sd_bus_vtable kManagerVtable[] = {
+    SD_BUS_VTABLE_START(0),
+    SD_BUS_METHOD("GetDevices", "", "ao", methodGetDevices, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("GetDefaultDevice", "", "o", methodGetDefaultDevice, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_VTABLE_END,
+};
+
+const sd_bus_vtable kDeviceVtable[] = {
+    SD_BUS_VTABLE_START(0),
+    SD_BUS_METHOD("ListEnrolledFingers", "s", "as", methodListEnrolledFingers, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("DeleteEnrolledFingers", "s", "", methodDeleteEnrolledFingers, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("DeleteEnrolledFingers2", "", "", methodDeleteEnrolledFingers2, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("DeleteEnrolledFinger", "s", "", methodDeleteEnrolledFinger, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("Claim", "s", "", methodClaim, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("Release", "", "", methodRelease, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("VerifyStart", "s", "", methodVerifyStart, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("VerifyStop", "", "", methodVerifyStop, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("EnrollStart", "s", "", methodEnrollStart, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_METHOD("EnrollStop", "", "", methodEnrollStop, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_SIGNAL("VerifyFingerSelected", "s", 0),
+    SD_BUS_SIGNAL("VerifyStatus", "sb", 0),
+    SD_BUS_SIGNAL("EnrollStatus", "sb", 0),
+    SD_BUS_PROPERTY("name", "s", propName, 0, SD_BUS_VTABLE_PROPERTY_CONST),
+    SD_BUS_PROPERTY("num-enroll-stages", "i", propNumStages, 0, SD_BUS_VTABLE_PROPERTY_CONST),
+    SD_BUS_PROPERTY("scan-type", "s", propScanType, 0, SD_BUS_VTABLE_PROPERTY_CONST),
+    SD_BUS_PROPERTY("finger-present", "b", propFingerPresent, 0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
+    SD_BUS_PROPERTY("finger-needed", "b", propFingerNeeded, 0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
+    SD_BUS_VTABLE_END,
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    (void)argc;
+    (void)argv;
+
+    struct sigaction sa {};
+    sa.sa_handler = handleSignal;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+
+    if (pipe2(g_state.notifyFds, O_NONBLOCK | O_CLOEXEC) != 0) {
+        perror("pipe2");
+        return 1;
+    }
+
+    g_state.profile = Transport::detect();
+    if (g_state.profile) {
+        g_state.deviceName = std::string("HUAWEI MateBook E Go (") + g_state.profile->name + ")";
+    } else {
+        g_state.deviceName = "HUAWEI MateBook E Go Fingerprint";
+    }
+
+    int r = sd_bus_open_system(&g_state.bus);
+    if (r < 0) {
+        std::cerr << "gaokun3-fprintd: failed to connect to system bus: " << strerror(-r) << "\n";
+        return 1;
+    }
+
+    r = sd_bus_add_object_vtable(g_state.bus, nullptr, kManagerPath, kManagerIface, kManagerVtable, nullptr);
+    if (r < 0) {
+        std::cerr << "gaokun3-fprintd: failed to add Manager vtable: " << strerror(-r) << "\n";
+        return 1;
+    }
+
+    r = sd_bus_add_object_vtable(g_state.bus, nullptr, kDevicePath, kDeviceIface, kDeviceVtable, nullptr);
+    if (r < 0) {
+        std::cerr << "gaokun3-fprintd: failed to add Device vtable: " << strerror(-r) << "\n";
+        return 1;
+    }
+
+    r = sd_bus_match_signal(g_state.bus, nullptr, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                            "org.freedesktop.DBus", "NameOwnerChanged", onNameOwnerChanged, nullptr);
+    if (r < 0) {
+        std::cerr << "gaokun3-fprintd: warning: failed to subscribe NameOwnerChanged: "
+                  << strerror(-r) << "\n";
+    }
+
+    r = sd_bus_request_name(g_state.bus, kBusName, 0);
+    if (r < 0) {
+        std::cerr << "gaokun3-fprintd: failed to acquire D-Bus name " << kBusName << ": "
+                  << strerror(-r) << "\n";
+        return 1;
+    }
+
+    while (!g_quit.load()) {
+        flushEvents();
+        do {
+            r = sd_bus_process(g_state.bus, nullptr);
+            flushEvents();
+        } while (r > 0 && !g_quit.load());
+        if (r < 0) break;
+
+        int busFd = sd_bus_get_fd(g_state.bus);
+        int busEvents = sd_bus_get_events(g_state.bus);
+        uint64_t usec = 0;
+        r = sd_bus_get_timeout(g_state.bus, &usec);
+        int timeoutMs = -1;
+        if (r >= 0 && usec != UINT64_MAX) {
+            uint64_t now = 0;
+            timespec ts{};
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            now = static_cast<uint64_t>(ts.tv_sec) * 1000000ULL + ts.tv_nsec / 1000ULL;
+            timeoutMs = (usec > now) ? static_cast<int>((usec - now) / 1000ULL + 1ULL) : 0;
+            if (timeoutMs > 1000) timeoutMs = 1000;
+        } else {
+            timeoutMs = 1000;
+        }
+
+        struct pollfd fds[2]{};
+        fds[0].fd = busFd;
+        fds[0].events = static_cast<short>(busEvents);
+        fds[1].fd = g_state.notifyFds[0];
+        fds[1].events = POLLIN;
+        int pr = poll(fds, 2, timeoutMs);
+        if (pr < 0 && errno != EINTR) break;
+    }
+
+    g_state.releaseClaim();
+    sd_bus_unref(g_state.bus);
+    close(g_state.notifyFds[0]);
+    close(g_state.notifyFds[1]);
+    return 0;
+}

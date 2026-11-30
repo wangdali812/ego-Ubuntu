@@ -1,0 +1,11 @@
+[Unit]
+Description=Gaokun3 WSA883x speaker routing and safe volume setup
+After=sound.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/gaokun3-audio-route.sh
+
+[Install]
+WantedBy=multi-user.target

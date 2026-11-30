@@ -1,0 +1,13 @@
+[Unit]
+Description=Huawei MateBook E Go M-Pencil (HPP3) uinput daemon
+After=systemd-modules-load.service systemd-udev-settle.service
+ConditionPathExists=/dev/gk3_pen
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/gk3pend -side eraser
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
