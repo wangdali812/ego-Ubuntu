@@ -254,6 +254,9 @@ void runEnrollWorker(UserIdentity user, std::string finger) {
             break;
         }
         if (g_quit.load() || g_state.cancelWorker.load()) break;
+        // Let the fingertip settle onto the narrow side sensor before snapshot.
+        std::this_thread::sleep_for(std::chrono::milliseconds(70));
+        if (g_quit.load() || g_state.cancelWorker.load()) break;
 
         Gaokun3Frame frame{};
         bool usable = false;
@@ -379,6 +382,9 @@ void runVerifyWorker(UserIdentity user, std::string requestedFinger) {
             }
             break;
         }
+        if (g_quit.load() || g_state.cancelWorker.load()) break;
+        // Let the fingertip settle onto the narrow side sensor before snapshot.
+        std::this_thread::sleep_for(std::chrono::milliseconds(70));
         if (g_quit.load() || g_state.cancelWorker.load()) break;
 
         Gaokun3Frame frame{};

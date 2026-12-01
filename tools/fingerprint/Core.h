@@ -141,7 +141,7 @@ void learn(Enrollment& e, const Gaokun3Frame& probe);
 constexpr float kEnrollCoverage = 0.6f;
 // FocalTech FTE7001 (40x196) stretches frames over [p1, p99] without local
 // high-pass boost, so valid side-key presses often span 38-55% coverage.
-constexpr float kFocalTechEnrollCoverage = 0.38f;
+constexpr float kFocalTechEnrollCoverage = 0.30f;
 enum class EnrollFrame { kTake, kPartial, kRepeat };
 EnrollFrame checkEnrollFrame(const Gaokun3Frame& frame, const Frames& taken);
 

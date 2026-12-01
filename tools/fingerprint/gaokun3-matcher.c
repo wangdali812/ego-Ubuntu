@@ -61,7 +61,7 @@ static const double kDogSigmas[DOG_LEVELS] = { 1.6, 2.2, 3.1, 4.4 };
 
 /* The side key is often only partly covered; MIN_OVERLAP, not this gate,
  * decides whether a partial frame carries enough ridges to match. */
-#define Q_MIN_COVERAGE 0.28f
+#define Q_MIN_COVERAGE 0.20f
 #define Q_MIN_MEAN_TC 9.0f
 
 static int

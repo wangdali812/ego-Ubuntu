@@ -158,6 +158,7 @@ int cmdEnroll(const std::string& finger, const std::string& username) {
             transport.stop();
             return 1;
         }
+        std::this_thread::sleep_for(std::chrono::milliseconds(70));
         Gaokun3Frame frame{};
         bool usable = false;
         if (!transport.capture(&frame, &usable)) {
@@ -231,6 +232,7 @@ int cmdVerify(const std::string& username) {
         std::cerr << (g_stop.load() ? "Cancelled.\n" : "Timed out waiting for finger.\n");
         return 1;
     }
+    std::this_thread::sleep_for(std::chrono::milliseconds(70));
     Gaokun3Frame frame{};
     bool usable = false;
     bool ok = transport.capture(&frame, &usable);
