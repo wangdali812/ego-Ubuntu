@@ -415,7 +415,11 @@ bool shouldLearn(const FrameFeatures& probe, const Enrollment& finger, float fin
 EnrollFrame checkEnrollFrame(const Gaokun3Frame& frame, const Frames& taken) {
     float coverage = 0;
     gaokun3_quality_check(&frame, &coverage, nullptr);
-    if (coverage < kEnrollCoverage) return EnrollFrame::kPartial;
+    const float minCoverage =
+        (frame.width == kFocalTech.width && frame.height == kFocalTech.height)
+            ? kFocalTechEnrollCoverage
+            : kEnrollCoverage;
+    if (coverage < minCoverage) return EnrollFrame::kPartial;
     float best = 0;
     if (!taken.empty()) score(frame, taken, &best);
     return best >= kRepeatScore ? EnrollFrame::kRepeat : EnrollFrame::kTake;

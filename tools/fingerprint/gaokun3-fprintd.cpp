@@ -266,9 +266,18 @@ void runEnrollWorker(UserIdentity user, std::string finger) {
         }
 
         if (!usable) {
+            float cov = 0.0f, mtc = 0.0f;
+            gaokun3_quality_check(&frame, &cov, &mtc);
+            std::cerr << "[INFO] Enroll frame unusable: cov=" << cov << " mtc=" << mtc << "\n";
             g_state.pushEvent({BusEvent::Type::kEnrollStatus, "enroll-retry-scan", false, true, true});
         } else {
-            switch (checkEnrollFrame(frame, taken)) {
+            float cov = 0.0f, mtc = 0.0f;
+            gaokun3_quality_check(&frame, &cov, &mtc);
+            EnrollFrame ef = checkEnrollFrame(frame, taken);
+            std::cerr << "[INFO] Enroll frame: cov=" << cov << " mtc=" << mtc
+                      << " status=" << static_cast<int>(ef)
+                      << " stage=" << taken.size() << "/" << kStages << "\n";
+            switch (ef) {
                 case EnrollFrame::kTake:
                     taken.push_back(frame);
                     if (taken.size() < kStages) {
@@ -399,6 +408,10 @@ void runVerifyWorker(UserIdentity user, std::string requestedFinger) {
                 bestIdx = i;
             }
         }
+
+        std::cerr << "[INFO] Verify score: best=" << bestScore
+                  << " single=" << bestSingle
+                  << " threshold=" << kMatchThreshold << "\n";
 
         if (bestScore >= kMatchThreshold) {
             auto& matched = db.store().enrollments[bestIdx];
