@@ -42,7 +42,8 @@ if command -v systemctl >/dev/null 2>&1; then
     gaokun3-wifi-recover.service \
     gk3pend.service \
     fprintd.service >/dev/null 2>&1 || true
-  systemctl --global enable gaokun3-jack-watch.service gaokun3-xwayland-warmup.service >/dev/null 2>&1 || true
+  systemctl --global disable gaokun3-xwayland-warmup.service >/dev/null 2>&1 || true
+  systemctl --global enable gaokun3-jack-watch.service >/dev/null 2>&1 || true
   if systemctl is-active -q dbus.service 2>/dev/null; then
     systemctl restart \
       gaokun3-audio-route.service \

@@ -3,25 +3,51 @@
 # Electron/X11 app launch (e.g. QQ) does not race Xwayland initialization and clip UI.
 set -euo pipefail
 
+load_session_env() {
+  local line
+  if command -v systemctl >/dev/null 2>&1; then
+    while IFS= read -r line; do
+      case "$line" in
+        DISPLAY=*) export DISPLAY="${line#DISPLAY=}" ;;
+        WAYLAND_DISPLAY=*) export WAYLAND_DISPLAY="${line#WAYLAND_DISPLAY=}" ;;
+      esac
+    done < <(systemctl --user show-environment 2>/dev/null || true)
+  fi
+}
+
+if [[ -z "${WAYLAND_DISPLAY:-}" || -z "${DISPLAY:-}" ]]; then
+  load_session_env
+fi
+
 [[ -n "${WAYLAND_DISPLAY:-}" && -n "${DISPLAY:-}" ]] || exit 0
 
 for _ in $(seq 1 15); do
   if command -v xprop >/dev/null 2>&1; then
     if xprop -root -notype >/dev/null 2>&1; then
-      exit 0
+      break
     fi
   elif command -v xrdb >/dev/null 2>&1; then
     if xrdb -query >/dev/null 2>&1; then
-      exit 0
+      break
     fi
   elif command -v python3 >/dev/null 2>&1; then
     if python3 -c "import os, gi; gi.require_version('Gdk', '3.0'); from gi.repository import Gdk; d = Gdk.Display.open(os.environ['DISPLAY']); assert d is not None" >/dev/null 2>&1; then
-      exit 0
+      break
     fi
   else
     exit 0
   fi
   sleep 1
 done
+
+# Wait briefly for gsd-xsettings to publish fractional-scaling Xft.dpi into Xwayland.
+if command -v xrdb >/dev/null 2>&1; then
+  for _ in $(seq 1 10); do
+    if xrdb -query 2>/dev/null | grep -q 'Xft\.dpi'; then
+      break
+    fi
+    sleep 0.5
+  done
+fi
 
 exit 0

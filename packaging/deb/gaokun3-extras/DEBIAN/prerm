@@ -3,7 +3,7 @@ set -euo pipefail
 
 if [ "${1:-}" = "remove" ]; then
   if command -v systemctl >/dev/null 2>&1; then
-    systemctl --global disable gaokun3-jack-watch.service gaokun3-xwayland-warmup.service >/dev/null 2>&1 || true
+    systemctl --global disable gaokun3-jack-watch.service >/dev/null 2>&1 || true
     systemctl disable \
       gaokun3-charge-limit.service \
       gaokun3-thermal-guard.service \

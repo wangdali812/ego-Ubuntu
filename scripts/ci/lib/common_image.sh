@@ -74,6 +74,7 @@ install_common_image_assets() {
     "tools/image-assets/usr/local/share/gaokun/mpv.conf:/usr/local/share/gaokun/mpv.conf"
     "tools/image-assets/usr/local/share/gaokun/pipewire-micarray-4ch.conf.example:/usr/local/share/gaokun/pipewire-micarray-4ch.conf.example"
     "tools/image-assets/etc/drirc:/etc/drirc"
+    "tools/monitors/gaokun3-xwayland-warmup.desktop:/etc/xdg/autostart/gaokun3-xwayland-warmup.desktop"
   )
   local asset src dest
 
@@ -131,9 +132,6 @@ install_common_image_assets() {
   $priv install -Dm644 \
     "$gaokun_dir/tools/audio/gaokun3-jack-watch.service" \
     "$rootfs_dir/etc/systemd/user/gaokun3-jack-watch.service"
-  $priv install -Dm644 \
-    "$gaokun_dir/tools/monitors/gaokun3-xwayland-warmup.service" \
-    "$rootfs_dir/etc/systemd/user/gaokun3-xwayland-warmup.service"
 
   for asset in "${data_assets[@]}"; do
     src="${asset%%:*}"

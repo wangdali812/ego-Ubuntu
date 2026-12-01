@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Gaokun3 Xwayland Warmup
+Exec=/usr/local/bin/gaokun3-xwayland-warmup
+OnlyShowIn=GNOME;
+NoDisplay=true
+X-GNOME-Autostart-Phase=Application
