@@ -82,12 +82,12 @@ apply_patch_series() {
       fi
     fi
 
-    if patch -d "$src_dir" -p1 --dry-run -s -N < "$work_patch" >/dev/null 2>&1; then
+    if patch -d "$src_dir" -p1 -F0 --dry-run -s -N < "$work_patch" >/dev/null 2>&1; then
       echo "==> Applying $base"
-      patch -d "$src_dir" -p1 -N < "$work_patch"
+      patch -d "$src_dir" -p1 -F0 -N < "$work_patch"
       echo "APPLIED: $base" >> "$report_file"
       applied=$((applied + 1))
-    elif patch -d "$src_dir" -p1 --dry-run -s -R < "$work_patch" >/dev/null 2>&1; then
+    elif patch -d "$src_dir" -p1 -F0 --dry-run -s -R < "$work_patch" >/dev/null 2>&1; then
       echo "==> Skipping already-upstream $base"
       echo "UPSTREAM: $base" >> "$report_file"
       upstream=$((upstream + 1))
