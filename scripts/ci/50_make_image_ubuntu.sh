@@ -163,10 +163,8 @@ phy-qcom-snps-femto-v2
 usb-storage
 uas
 typec
-# WiFi
+# WiFi power sequencing (load ath11k/ath11k_pci from rootfs once /lib/firmware is mounted)
 pci-pwrctrl-pwrseq
-ath11k
-ath11k_pci
 # Input
 i2c-hid-of
 MODEOF

@@ -18,15 +18,38 @@ trap cleanup EXIT
 
 ensure_deb_src() {
   if grep -Eqs '^[[:space:]]*deb-src[[:space:]]' /etc/apt/sources.list /etc/apt/sources.list.d/*.list 2>/dev/null ||
-     grep -Eqs 'Types:.*deb-src' /etc/apt/sources.list.d/*.sources 2>/dev/null; then
+     grep -Eqs '^[[:space:]]*Types:[[:space:]]*(deb[[:space:]]+deb-src|deb-src([[:space:]]+deb)?)[[:space:]]*$' /etc/apt/sources.list.d/*.sources 2>/dev/null; then
     return 0
   fi
-  if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
-    local tmp_src="/etc/apt/sources.list.d/gaokun3-deb-src.sources"
-    if [[ ! -f "$tmp_src" ]]; then
-      sed -E 's/^Types:[[:space:]]*deb[[:space:]]*$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources > "$tmp_src"
-      apt-get update
+
+  local updated=0 f
+  local tmp_src="/etc/apt/sources.list.d/gaokun3-deb-src.sources"
+  : > "$tmp_src"
+  for f in /etc/apt/sources.list.d/*.sources; do
+    [[ -f "$f" && "$f" != "$tmp_src" ]] || continue
+    if grep -Eqs '^[[:space:]]*Types:[[:space:]]*deb[[:space:]]*$' "$f"; then
+      sed -E 's/^[[:space:]]*Types:[[:space:]]*deb[[:space:]]*$/Types: deb-src/' "$f" >> "$tmp_src"
+      printf '\n' >> "$tmp_src"
+      updated=1
     fi
+  done
+  [[ "$updated" -eq 1 ]] || rm -f "$tmp_src"
+
+  if [[ "$updated" -eq 0 ]]; then
+    local tmp_list="/etc/apt/sources.list.d/gaokun3-deb-src.list"
+    : > "$tmp_list"
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+      [[ -f "$f" && "$f" != "$tmp_list" ]] || continue
+      if grep -Eqs '^[[:space:]]*deb[[:space:]]' "$f"; then
+        sed -n -E 's/^[[:space:]]*deb([[:space:]]+\[[^]]*\])?[[:space:]]+/deb-src\1 /p' "$f" >> "$tmp_list"
+        updated=1
+      fi
+    done
+    [[ "$updated" -eq 1 ]] || rm -f "$tmp_list"
+  fi
+
+  if [[ "$updated" -eq 1 ]]; then
+    apt-get update
   fi
 }
 
