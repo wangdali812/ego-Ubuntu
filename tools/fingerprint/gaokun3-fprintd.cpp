@@ -720,26 +720,64 @@ int methodVerifyStop(sd_bus_message* m, void*, sd_bus_error* retError) {
     return sd_bus_reply_method_return(m, "");
 }
 
-int propName(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
-    (void)g_state.ensureProfile();
-    std::lock_guard<std::mutex> lk(g_state.detectMu);
-    return sd_bus_message_append(reply, "s", g_state.deviceName.c_str());
+int appendDevicePropertyVariant(sd_bus_message* msg, const char* prop) {
+    if (strcmp(prop, "name") == 0) {
+        (void)g_state.ensureProfile();
+        std::lock_guard<std::mutex> lk(g_state.detectMu);
+        return sd_bus_message_append(msg, "v", "s", g_state.deviceName.c_str());
+    }
+    if (strcmp(prop, "num-enroll-stages") == 0) {
+        return sd_bus_message_append(msg, "v", "i", static_cast<int32_t>(kStages));
+    }
+    if (strcmp(prop, "scan-type") == 0) {
+        return sd_bus_message_append(msg, "v", "s", "press");
+    }
+    if (strcmp(prop, "finger-present") == 0) {
+        return sd_bus_message_append(msg, "v", "b", g_state.fingerPresent.load() ? 1 : 0);
+    }
+    if (strcmp(prop, "finger-needed") == 0) {
+        return sd_bus_message_append(msg, "v", "b", g_state.fingerNeeded.load() ? 1 : 0);
+    }
+    return -ENOENT;
 }
 
-int propNumStages(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
-    return sd_bus_message_append(reply, "i", static_cast<int32_t>(kStages));
+int appendDeviceAllProperties(sd_bus_message* msg) {
+    static constexpr const char* kProps[] = {
+        "name", "num-enroll-stages", "scan-type", "finger-present", "finger-needed",
+    };
+    int r = sd_bus_message_open_container(msg, 'a', "{sv}");
+    if (r < 0) return r;
+    for (const char* prop : kProps) {
+        r = sd_bus_message_open_container(msg, 'e', "sv");
+        if (r < 0) return r;
+        r = sd_bus_message_append(msg, "s", prop);
+        if (r < 0) return r;
+        r = appendDevicePropertyVariant(msg, prop);
+        if (r < 0) return r;
+        r = sd_bus_message_close_container(msg);
+        if (r < 0) return r;
+    }
+    return sd_bus_message_close_container(msg);
 }
 
-int propScanType(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
-    return sd_bus_message_append(reply, "s", "press");
-}
-
-int propFingerPresent(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
-    return sd_bus_message_append(reply, "b", g_state.fingerPresent.load() ? 1 : 0);
-}
-
-int propFingerNeeded(sd_bus*, const char*, const char*, const char*, sd_bus_message* reply, void*, sd_bus_error*) {
-    return sd_bus_message_append(reply, "b", g_state.fingerNeeded.load() ? 1 : 0);
+void emitFingerPropsChanged() {
+    sd_bus_message* sig = nullptr;
+    if (sd_bus_message_new_signal(g_state.bus, &sig, kDevicePath,
+                                  "org.freedesktop.DBus.Properties", "PropertiesChanged") < 0) {
+        return;
+    }
+    int fp = g_state.fingerPresent.load() ? 1 : 0;
+    int fn = g_state.fingerNeeded.load() ? 1 : 0;
+    if (sd_bus_message_append(sig, "s", kDeviceIface) >= 0 &&
+        sd_bus_message_open_container(sig, 'a', "{sv}") >= 0 &&
+        sd_bus_message_append(sig, "{sv}", "finger-present", "b", fp) >= 0 &&
+        sd_bus_message_append(sig, "{sv}", "finger-needed", "b", fn) >= 0 &&
+        sd_bus_message_close_container(sig) >= 0 &&
+        sd_bus_message_open_container(sig, 'a', "s") >= 0 &&
+        sd_bus_message_close_container(sig) >= 0) {
+        sd_bus_send(g_state.bus, sig, nullptr);
+    }
+    sd_bus_message_unref(sig);
 }
 
 int onNameOwnerChanged(sd_bus_message* m, void*, sd_bus_error*) {
@@ -782,8 +820,7 @@ void flushEvents() {
                                    ev.str.c_str());
                 break;
             case BusEvent::Type::kPropsChanged:
-                sd_bus_emit_properties_changed(g_state.bus, kDevicePath, kDeviceIface,
-                                               "finger-present", "finger-needed", nullptr);
+                emitFingerPropsChanged();
                 break;
         }
     }
@@ -796,29 +833,171 @@ const sd_bus_vtable kManagerVtable[] = {
     SD_BUS_VTABLE_END,
 };
 
-const sd_bus_vtable kDeviceVtable[] = {
-    SD_BUS_VTABLE_START(0),
-    SD_BUS_METHOD("ListEnrolledFingers", "s", "as", methodListEnrolledFingers, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_METHOD("DeleteEnrolledFingers", "s", "", methodDeleteEnrolledFingers, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_METHOD("DeleteEnrolledFingers2", "", "", methodDeleteEnrolledFingers2, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_METHOD("DeleteEnrolledFinger", "s", "", methodDeleteEnrolledFinger, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_METHOD("Claim", "s", "", methodClaim, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_METHOD("Release", "", "", methodRelease, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_METHOD("VerifyStart", "s", "", methodVerifyStart, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_METHOD("VerifyStop", "", "", methodVerifyStop, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_METHOD("EnrollStart", "s", "", methodEnrollStart, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_METHOD("EnrollStop", "", "", methodEnrollStop, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_SIGNAL("VerifyFingerSelected", "s", 0),
-    SD_BUS_SIGNAL("VerifyFingerMatched", "s", 0),
-    SD_BUS_SIGNAL("VerifyStatus", "sb", 0),
-    SD_BUS_SIGNAL("EnrollStatus", "sb", 0),
-    SD_BUS_PROPERTY("name", "s", propName, 0, SD_BUS_VTABLE_PROPERTY_CONST),
-    SD_BUS_PROPERTY("num-enroll-stages", "i", propNumStages, 0, SD_BUS_VTABLE_PROPERTY_CONST),
-    SD_BUS_PROPERTY("scan-type", "s", propScanType, 0, SD_BUS_VTABLE_PROPERTY_CONST),
-    SD_BUS_PROPERTY("finger-present", "b", propFingerPresent, 0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
-    SD_BUS_PROPERTY("finger-needed", "b", propFingerNeeded, 0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
-    SD_BUS_VTABLE_END,
-};
+constexpr const char* kDeviceIntrospectionXml = R"XML(<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.freedesktop.DBus.Peer">
+    <method name="Ping"/>
+    <method name="GetMachineId">
+      <arg type="s" name="machine_uuid" direction="out"/>
+    </method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Introspectable">
+    <method name="Introspect">
+      <arg type="s" name="xml_data" direction="out"/>
+    </method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Properties">
+    <method name="Get">
+      <arg type="s" name="interface_name" direction="in"/>
+      <arg type="s" name="property_name" direction="in"/>
+      <arg type="v" name="value" direction="out"/>
+    </method>
+    <method name="GetAll">
+      <arg type="s" name="interface_name" direction="in"/>
+      <arg type="a{sv}" name="properties" direction="out"/>
+    </method>
+    <method name="Set">
+      <arg type="s" name="interface_name" direction="in"/>
+      <arg type="s" name="property_name" direction="in"/>
+      <arg type="v" name="value" direction="in"/>
+    </method>
+    <signal name="PropertiesChanged">
+      <arg type="s" name="interface_name"/>
+      <arg type="a{sv}" name="changed_properties"/>
+      <arg type="as" name="invalidated_properties"/>
+    </signal>
+  </interface>
+  <interface name="net.reactivated.Fprint.Device">
+    <method name="ListEnrolledFingers">
+      <arg type="s" name="username" direction="in"/>
+      <arg type="as" name="enrolled_fingers" direction="out"/>
+    </method>
+    <method name="DeleteEnrolledFingers">
+      <arg type="s" name="username" direction="in"/>
+    </method>
+    <method name="DeleteEnrolledFingers2"/>
+    <method name="DeleteEnrolledFinger">
+      <arg type="s" name="finger_name" direction="in"/>
+    </method>
+    <method name="Claim">
+      <arg type="s" name="username" direction="in"/>
+    </method>
+    <method name="Release"/>
+    <method name="VerifyStart">
+      <arg type="s" name="finger_name" direction="in"/>
+    </method>
+    <method name="VerifyStop"/>
+    <method name="EnrollStart">
+      <arg type="s" name="finger_name" direction="in"/>
+    </method>
+    <method name="EnrollStop"/>
+    <signal name="VerifyFingerSelected">
+      <arg type="s" name="finger_name"/>
+    </signal>
+    <signal name="VerifyFingerMatched">
+      <arg type="s" name="finger_name"/>
+    </signal>
+    <signal name="VerifyStatus">
+      <arg type="s" name="result"/>
+      <arg type="b" name="done"/>
+    </signal>
+    <signal name="EnrollStatus">
+      <arg type="s" name="result"/>
+      <arg type="b" name="done"/>
+    </signal>
+    <property name="name" type="s" access="read"/>
+    <property name="num-enroll-stages" type="i" access="read"/>
+    <property name="scan-type" type="s" access="read"/>
+    <property name="finger-present" type="b" access="read"/>
+    <property name="finger-needed" type="b" access="read"/>
+  </interface>
+</node>
+)XML";
+
+int handleDeviceMethodResult(int r) {
+    return (r >= 0) ? 1 : r;
+}
+
+int deviceObjectHandler(sd_bus_message* m, void* userdata, sd_bus_error* retError) {
+    if (sd_bus_message_is_method_call(m, "org.freedesktop.DBus.Introspectable", "Introspect")) {
+        return handleDeviceMethodResult(sd_bus_reply_method_return(m, "s", kDeviceIntrospectionXml));
+    }
+
+    if (sd_bus_message_is_method_call(m, "org.freedesktop.DBus.Properties", "Get")) {
+        const char* iface = nullptr;
+        const char* prop = nullptr;
+        int r = sd_bus_message_read(m, "ss", &iface, &prop);
+        if (r < 0) return r;
+        if (!iface || strcmp(iface, kDeviceIface) != 0) {
+            return sd_bus_error_set(retError, SD_BUS_ERROR_UNKNOWN_INTERFACE, "Unknown interface");
+        }
+        sd_bus_message* reply = nullptr;
+        r = sd_bus_message_new_method_return(m, &reply);
+        if (r < 0) return r;
+        int ar = prop ? appendDevicePropertyVariant(reply, prop) : -ENOENT;
+        if (ar == -ENOENT) {
+            sd_bus_message_unref(reply);
+            return sd_bus_error_set(retError, SD_BUS_ERROR_UNKNOWN_PROPERTY, "Unknown property");
+        }
+        if (ar < 0) {
+            sd_bus_message_unref(reply);
+            return ar;
+        }
+        r = sd_bus_send(nullptr, reply, nullptr);
+        sd_bus_message_unref(reply);
+        return handleDeviceMethodResult(r);
+    }
+
+    if (sd_bus_message_is_method_call(m, "org.freedesktop.DBus.Properties", "GetAll")) {
+        const char* iface = nullptr;
+        int r = sd_bus_message_read(m, "s", &iface);
+        if (r < 0) return r;
+        sd_bus_message* reply = nullptr;
+        r = sd_bus_message_new_method_return(m, &reply);
+        if (r < 0) return r;
+        if (!iface || iface[0] == '\0' || strcmp(iface, kDeviceIface) == 0) {
+            r = appendDeviceAllProperties(reply);
+        } else {
+            r = sd_bus_message_open_container(reply, 'a', "{sv}");
+            if (r >= 0) r = sd_bus_message_close_container(reply);
+        }
+        if (r < 0) {
+            sd_bus_message_unref(reply);
+            return r;
+        }
+        r = sd_bus_send(nullptr, reply, nullptr);
+        sd_bus_message_unref(reply);
+        return handleDeviceMethodResult(r);
+    }
+
+    if (sd_bus_message_is_method_call(m, "org.freedesktop.DBus.Properties", "Set")) {
+        return sd_bus_error_set(retError, SD_BUS_ERROR_PROPERTY_READ_ONLY, "Property is read-only");
+    }
+
+    struct DispatchEntry {
+        const char* member;
+        int (*fn)(sd_bus_message*, void*, sd_bus_error*);
+    };
+    static const DispatchEntry kMethods[] = {
+        {"ListEnrolledFingers", methodListEnrolledFingers},
+        {"DeleteEnrolledFingers", methodDeleteEnrolledFingers},
+        {"DeleteEnrolledFingers2", methodDeleteEnrolledFingers2},
+        {"DeleteEnrolledFinger", methodDeleteEnrolledFinger},
+        {"Claim", methodClaim},
+        {"Release", methodRelease},
+        {"VerifyStart", methodVerifyStart},
+        {"VerifyStop", methodVerifyStop},
+        {"EnrollStart", methodEnrollStart},
+        {"EnrollStop", methodEnrollStop},
+    };
+    for (const auto& entry : kMethods) {
+        if (sd_bus_message_is_method_call(m, kDeviceIface, entry.member)) {
+            return handleDeviceMethodResult(entry.fn(m, userdata, retError));
+        }
+    }
+    return 0;
+}
 
 }  // namespace
 
@@ -851,9 +1030,9 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    r = sd_bus_add_object_vtable(g_state.bus, nullptr, kDevicePath, kDeviceIface, kDeviceVtable, nullptr);
+    r = sd_bus_add_object(g_state.bus, nullptr, kDevicePath, deviceObjectHandler, nullptr);
     if (r < 0) {
-        std::cerr << "gaokun3-fprintd: failed to add Device vtable: " << strerror(-r) << "\n";
+        std::cerr << "gaokun3-fprintd: failed to add Device object: " << strerror(-r) << "\n";
         return 1;
     }
 
