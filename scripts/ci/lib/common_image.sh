@@ -39,8 +39,10 @@ install_common_image_assets() {
   local executable_assets=(
     "tools/bluetooth/patch-nvm-bdaddr.py:/usr/local/bin/patch-nvm-bdaddr.py"
     "tools/monitors/gdm-monitor-sync:/usr/local/bin/gdm-monitor-sync"
+    "tools/monitors/gaokun3-xwayland-warmup:/usr/local/bin/gaokun3-xwayland-warmup"
     "tools/touchscreen-tuner/touchscreen-tune:/usr/local/bin/touchscreen-tune"
     "tools/wifi/ath11k-board-alias.py:/usr/local/bin/ath11k-board-alias.py"
+    "tools/wifi/gaokun3-wifi-recover:/usr/local/bin/gaokun3-wifi-recover"
     "tools/image-assets/usr/local/bin/gaokun3-audio-route.sh:/usr/local/bin/gaokun3-audio-route.sh"
     "tools/power/gaokun3-power-tune:/usr/local/bin/gaokun3-power-tune"
     "tools/power/gaokun3-s2idle-check:/usr/local/bin/gaokun3-s2idle-check"
@@ -60,6 +62,7 @@ install_common_image_assets() {
     "tools/power/gaokun3-power-tune.service:/etc/systemd/system/gaokun3-power-tune.service"
     "tools/power/gaokun3-charge-limit.service:/etc/systemd/system/gaokun3-charge-limit.service"
     "tools/power/gaokun3-thermal-guard.service:/etc/systemd/system/gaokun3-thermal-guard.service"
+    "tools/wifi/gaokun3-wifi-recover.service:/etc/systemd/system/gaokun3-wifi-recover.service"
   )
   local data_assets=(
     "tools/audio/sc8280xp.conf:/usr/share/alsa/ucm2/Qualcomm/sc8280xp/sc8280xp.conf"
@@ -128,6 +131,9 @@ install_common_image_assets() {
   $priv install -Dm644 \
     "$gaokun_dir/tools/audio/gaokun3-jack-watch.service" \
     "$rootfs_dir/etc/systemd/user/gaokun3-jack-watch.service"
+  $priv install -Dm644 \
+    "$gaokun_dir/tools/monitors/gaokun3-xwayland-warmup.service" \
+    "$rootfs_dir/etc/systemd/user/gaokun3-xwayland-warmup.service"
 
   for asset in "${data_assets[@]}"; do
     src="${asset%%:*}"

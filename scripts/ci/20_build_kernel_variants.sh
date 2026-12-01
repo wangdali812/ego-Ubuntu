@@ -56,6 +56,10 @@ build_variant() {
     --module SND_SEQUENCER \
     --enable QCOM_SCM \
     --enable QCOM_QSEECOM \
+    --enable PCI_PWRCTRL \
+    --enable PCI_PWRCTRL_PWRSEQ \
+    --enable POWER_SEQUENCING \
+    --enable POWER_SEQUENCING_QCOM_WCN \
     --enable GAOKUN3_FPCMD \
     --enable TOUCHSCREEN_HIMAX_HX83121A_SPI \
     --enable TOUCHSCREEN_HIMAX_HX83121A_PEN \
@@ -85,6 +89,8 @@ build_variant() {
     "CONFIG_VIDEO_OV13B10=y" \
     "CONFIG_VIDEO_QCOM_VENUS=m" \
     "CONFIG_SND_SEQUENCER=m" \
+    "CONFIG_PCI_PWRCTRL_PWRSEQ=y" \
+    "CONFIG_POWER_SEQUENCING_QCOM_WCN=y" \
     "CONFIG_GAOKUN3_FPCMD=y"; do
     grep -qx "$cfg_expect" "$out_dir/.config" || {
       echo "ERROR: expected $cfg_expect in $out_dir/.config after olddefconfig" >&2

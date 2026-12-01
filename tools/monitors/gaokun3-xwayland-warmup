@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Warm up Xwayland and gsd-xsettings DPI/scaling at GNOME Wayland login so the first
+# Electron/X11 app launch (e.g. QQ) does not race Xwayland initialization and clip UI.
+set -euo pipefail
+
+[[ -n "${WAYLAND_DISPLAY:-}" && -n "${DISPLAY:-}" ]] || exit 0
+
+for _ in $(seq 1 15); do
+  if command -v xprop >/dev/null 2>&1; then
+    if xprop -root -notype >/dev/null 2>&1; then
+      exit 0
+    fi
+  elif command -v xrdb >/dev/null 2>&1; then
+    if xrdb -query >/dev/null 2>&1; then
+      exit 0
+    fi
+  elif command -v python3 >/dev/null 2>&1; then
+    if python3 -c "import os, gi; gi.require_version('Gdk', '3.0'); from gi.repository import Gdk; d = Gdk.Display.open(os.environ['DISPLAY']); assert d is not None" >/dev/null 2>&1; then
+      exit 0
+    fi
+  else
+    exit 0
+  fi
+  sleep 1
+done
+
+exit 0

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Recover Gaokun3 WCN6855 Wi-Fi/Bluetooth when early built-in qcom-pcie (1c00000.pcie)
+# probed before pci-pwrctrl-pwrseq/pwrseq_qcom_wcn modules were loaded and logged "Device not found".
+set -euo pipefail
+
+PCIE_DRV="/sys/bus/platform/drivers/qcom-pcie"
+PCIE_DEV="1c00000.pcie"
+
+has_wcn6855_pci() {
+  local d v dev
+  for d in /sys/bus/pci/devices/*; do
+    [[ -r "$d/vendor" && -r "$d/device" ]] || continue
+    v="$(tr -d '[:space:]' < "$d/vendor" 2>/dev/null || true)"
+    dev="$(tr -d '[:space:]' < "$d/device" 2>/dev/null || true)"
+    if [[ "$v" == "0x17cb" && "$dev" == "0x1103" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+if has_wcn6855_pci; then
+  exit 0
+fi
+
+if [[ ! -e "$PCIE_DRV/$PCIE_DEV" ]] || [[ ! -w "$PCIE_DRV/unbind" ]] || [[ ! -w "$PCIE_DRV/bind" ]]; then
+  exit 0
+fi
+
+echo "gaokun3-wifi-recover: WCN6855 PCIe device missing; ensuring pwrseq and rebinding $PCIE_DEV"
+modprobe -q pwrseq_qcom_wcn 2>/dev/null || true
+modprobe -q pci-pwrctrl-pwrseq 2>/dev/null || true
+
+printf '%s' "$PCIE_DEV" > "$PCIE_DRV/unbind" 2>/dev/null || true
+sleep 0.5
+printf '%s' "$PCIE_DEV" > "$PCIE_DRV/bind" 2>/dev/null || true
+
+for _ in 1 2 3 4 5 6; do
+  if has_wcn6855_pci; then
+    break
+  fi
+  sleep 0.5
+done
+
+modprobe -q ath11k_pci 2>/dev/null || true
+
+if ! compgen -G '/sys/class/bluetooth/hci*' >/dev/null; then
+  modprobe -r hci_uart 2>/dev/null || true
+  sleep 0.5
+  modprobe -q hci_uart 2>/dev/null || true
+fi

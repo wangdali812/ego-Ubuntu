@@ -394,6 +394,9 @@ void runVerifyWorker(UserIdentity user, std::string requestedFinger) {
             break;
         }
         if (!usable) {
+            float cov = 0.0f, mtc = 0.0f;
+            gaokun3_quality_check(&frame, &cov, &mtc);
+            std::cerr << "[INFO] Verify frame unusable: cov=" << cov << " mtc=" << mtc << "\n";
             g_state.pushEvent({BusEvent::Type::kVerifyStatus, "verify-retry-scan", false, true, true});
             (void)waitFinger(transport, false, 15000);
             continue;

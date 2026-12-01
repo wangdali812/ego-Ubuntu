@@ -38,6 +38,7 @@ struct LogMsg {
 #include <thread>
 #include <chrono>
 #include <ctime>
+#include <mutex>
 #include <unistd.h>
 namespace gaokun3 {
 using namespace std::chrono_literals;
@@ -65,6 +66,9 @@ static int64_t boottimeMs() {
     clock_gettime(CLOCK_BOOTTIME,&t);
     return int64_t(t.tv_sec)*1000 + t.tv_nsec/1000000;
 }
+static std::mutex g_stopTimingMu;
+static int64_t g_lastStopMs = 0;
+constexpr int64_t kPostStopCooldownMs = 350;
 static void samples(const std::vector<uint8_t>& raw, std::vector<uint16_t>* out) {
     out->resize(raw.size()/2);
     for (size_t i = 0; i < out->size(); ++i) (*out)[i] = raw[2*i] | raw[2*i+1] << 8;
@@ -145,27 +149,62 @@ bool Transport::reset() {
 bool Transport::start() {
     if (poisoned_) return false;
     if (loaded_) return true;
-    if (fd_ < 0) fd_ = open("/dev/gaokun3_fpcmd",O_RDWR | O_CLOEXEC);
-    if (fd_ < 0) { PLOG(ERROR) << "Fingerprint device open failed"; return false; }
-    if (ioctl(fd_,GAOKUN3_FPCMD_IOC_LOAD) < 0) {
-        PLOG(ERROR) << "Fingerprint TA load failed"; return false;
-    }
-    loaded_ = true;
-    if (!reset()) { LOG(ERROR) << "Fingerprint reset failed"; stop(); return false; }
-    // FocalTech is the driver's default; kernels without SET_SENSOR stay usable.
-    if (profile_->sensor == Sensor::kGoodix) {
-        uint32_t sensor = GAOKUN3_FPCMD_SENSOR_GOODIX;
-        if (ioctl(fd_,GAOKUN3_FPCMD_IOC_SET_SENSOR,&sensor) < 0) {
-            if (errno == ENOTTY) LOG(ERROR) << "Fingerprint kernel driver has no Goodix support";
-            else PLOG(ERROR) << "Fingerprint sensor selection failed";
-            stop(); return false;
+
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (poisoned_) return false;
+
+        int64_t waitMs = 0;
+        {
+            std::lock_guard<std::mutex> lk(g_stopTimingMu);
+            if (g_lastStopMs > 0) {
+                int64_t elapsed = boottimeMs() - g_lastStopMs;
+                if (elapsed >= 0 && elapsed < kPostStopCooldownMs) {
+                    waitMs = kPostStopCooldownMs - elapsed;
+                }
+            }
         }
+        if (waitMs > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
+        }
+
+        if (fd_ < 0) fd_ = open("/dev/gaokun3_fpcmd",O_RDWR | O_CLOEXEC);
+        if (fd_ < 0) { PLOG(ERROR) << "Fingerprint device open failed"; return false; }
+        if (ioctl(fd_,GAOKUN3_FPCMD_IOC_LOAD) < 0) {
+            PLOG(ERROR) << "Fingerprint TA load failed";
+            close(fd_); fd_ = -1;
+            return false;
+        }
+        loaded_ = true;
+        if (!reset()) { LOG(ERROR) << "Fingerprint reset failed"; stop(); return false; }
+        // FocalTech is the driver's default; kernels without SET_SENSOR stay usable.
+        if (profile_->sensor == Sensor::kGoodix) {
+            uint32_t sensor = GAOKUN3_FPCMD_SENSOR_GOODIX;
+            if (ioctl(fd_,GAOKUN3_FPCMD_IOC_SET_SENSOR,&sensor) < 0) {
+                if (errno == ENOTTY) LOG(ERROR) << "Fingerprint kernel driver has no Goodix support";
+                else PLOG(ERROR) << "Fingerprint sensor selection failed";
+                stop(); return false;
+            }
+        }
+        if (ioctl(fd_,GAOKUN3_FPCMD_IOC_INIT) == 0) {
+            clearBase();
+            return true;
+        }
+
+        int initErr = errno;
+        bool retryable = (initErr == EIO || initErr == EPROTO || initErr == ETIMEDOUT);
+        if (retryable && attempt < 2) {
+            LOG(WARNING) << "Fingerprint TA init transient failure (errno=" << initErr
+                         << "); resetting and retrying (" << (attempt + 1) << "/2)";
+            if (!stop()) return false;
+            std::this_thread::sleep_for(200ms);
+            continue;
+        }
+        errno = initErr;
+        PLOG(ERROR) << "Fingerprint TA init failed";
+        stop();
+        return false;
     }
-    if (ioctl(fd_,GAOKUN3_FPCMD_IOC_INIT) < 0) {
-        PLOG(ERROR) << "Fingerprint TA init failed"; stop(); return false;
-    }
-    clearBase();
-    return true;
+    return false;
 }
 void Transport::clearBase() {
     base_.clear(); baseMs_ = 0; baseRejects_ = 0; firstRejectMs_ = 0;
@@ -186,6 +225,10 @@ bool Transport::stop() {
             poisoned_ = true; return false;
         }
         close(gpioFd_); gpioFd_ = -1;
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_stopTimingMu);
+        g_lastStopMs = boottimeMs();
     }
     return true;
 }

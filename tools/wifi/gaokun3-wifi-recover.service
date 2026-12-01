@@ -1,0 +1,12 @@
+[Unit]
+Description=Recover Gaokun3 WCN6855 Wi-Fi/Bluetooth if early PCIe probe missed pwrseq
+After=systemd-modules-load.service
+Wants=systemd-modules-load.service
+Before=NetworkManager.service network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/gaokun3-wifi-recover
+
+[Install]
+WantedBy=multi-user.target
