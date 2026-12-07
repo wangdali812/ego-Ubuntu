@@ -1,0 +1,11 @@
+[Unit]
+Description=Ensure Qualcomm ADSP/CDSP/SLPI remoteprocs are running
+After=local-fs.target
+Before=hexagonrpcd.service hexagonrpcd-sdsp.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/gaokun3-rproc-kick
+
+[Install]
+WantedBy=multi-user.target

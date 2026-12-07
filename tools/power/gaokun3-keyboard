@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Soft enable/disable Huawei MateBook E Go magnetic keyboard + touchpad (HID 12d1:10b8)
+set -euo pipefail
+
+cmd="${1:-status}"
+case "$cmd" in
+  on|off|status) ;;
+  *) echo "Usage: $0 [on|off|status]" >&2; exit 1 ;;
+esac
+
+count=0
+for d in /sys/class/input/input*; do
+  [[ -r "$d/name" ]] || continue
+  name="$(cat "$d/name" 2>/dev/null || true)"
+  case "$name" in
+    *"12d1:10b8"*|*"12D1:10B8"*) ;;
+    *) continue ;;
+  esac
+  count=$((count + 1))
+  if [[ "$cmd" == "status" ]]; then
+    echo "  $(basename "$d") ($name): inhibited=$(cat "$d/inhibited" 2>/dev/null || echo N/A)"
+  else
+    [[ "$(id -u)" -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+    val=0
+    [[ "$cmd" == "off" ]] && val=1
+    echo "$val" > "$d/inhibited" 2>/dev/null || true
+  fi
+done
+
+if [[ "$count" -eq 0 ]]; then
+  echo "No magnetic keyboard (12d1:10b8) input devices found."
+elif [[ "$cmd" != "status" ]]; then
+  echo "Magnetic keyboard set to: $cmd ($count input devices updated)"
+fi

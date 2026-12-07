@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# HUAWEI MateBook E Go (gaokun3) touchscreen preset switcher: daily | game | status
+set -euo pipefail
+
+ALGO_DIR=""
+for d in /sys/bus/spi/devices/*/algo; do
+  [[ -d "$d" ]] && { ALGO_DIR="$d"; break; }
+done
+[[ -n "$ALGO_DIR" ]] || { echo "Touchscreen algo sysfs dir not found." >&2; exit 1; }
+
+cmd="${1:-status}"
+case "$cmd" in
+  daily)
+    [[ "$(id -u)" -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+    echo 0 > "$ALGO_DIR/track_smoothing" 2>/dev/null || true
+    echo 0 > "$ALGO_DIR/track_jump_dist2" 2>/dev/null || true
+    echo 1 > "$ALGO_DIR/hand_enabled" 2>/dev/null || true
+    echo "Touchscreen mode: daily (palm rejection ON, smoothing/jump OFF)"
+    ;;
+  game)
+    [[ "$(id -u)" -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
+    echo 0 > "$ALGO_DIR/track_smoothing" 2>/dev/null || true
+    echo 0 > "$ALGO_DIR/track_jump_dist2" 2>/dev/null || true
+    echo 0 > "$ALGO_DIR/hand_enabled" 2>/dev/null || true
+    echo "Touchscreen mode: game (palm rejection OFF, lowest latency)"
+    ;;
+  status)
+    echo "Algo path: $ALGO_DIR"
+    for k in track_smoothing track_jump_dist2 hand_enabled; do
+      [[ -r "$ALGO_DIR/$k" ]] && echo "  $k = $(cat "$ALGO_DIR/$k")"
+    done
+    ;;
+  *)
+    echo "Usage: $0 [daily|game|status]" >&2
+    exit 1
+    ;;
+esac

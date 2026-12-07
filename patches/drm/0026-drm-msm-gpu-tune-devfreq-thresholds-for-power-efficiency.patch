@@ -1,0 +1,35 @@
+From: gaokun3-ubuntu <noreply@users.noreply.github.com>
+Date: Mon, 07 Dec 2026 08:00:00 +0000
+Subject: [PATCH] drm/msm: tune GPU devfreq thresholds for power efficiency on gaokun3
+
+Raise simple_ondemand upthreshold from 50 to 65 with downdifferential 15
+and shorten polling_ms from 50 to 35 so Adreno 690 avoids unnecessary
+voltage-step spikes during light desktop/UI workloads while still ramping
+quickly under sustained GPU load.
+
+Signed-off-by: gaokun3-ubuntu <noreply@users.noreply.github.com>
+---
+diff --git a/drivers/gpu/drm/msm/msm_gpu_devfreq.c b/drivers/gpu/drm/msm/msm_gpu_devfreq.c
+index 2e1d5c3..143e803 100644
+--- a/drivers/gpu/drm/msm/msm_gpu_devfreq.c
++++ b/drivers/gpu/drm/msm/msm_gpu_devfreq.c
+@@ -121,7 +121,7 @@ static int msm_devfreq_get_cur_freq(struct device *dev, unsigned long *freq)
+ 
+ static struct devfreq_dev_profile msm_devfreq_profile = {
+ .timer = DEVFREQ_TIMER_DELAYED,
+-.polling_ms = 50,
++.polling_ms = 35,
+ .target = msm_devfreq_target,
+ .get_dev_status = msm_devfreq_get_dev_status,
+ .get_cur_freq = msm_devfreq_get_cur_freq,
+@@ -152,8 +152,8 @@ void msm_devfreq_init(struct msm_gpu *gpu)
+  * where due to stalling waiting for vblank we could get stuck
+  * at (for ex) 30fps at 50% utilization.
+  */
+-priv->gpu_devfreq_config.upthreshold = 50;
+-priv->gpu_devfreq_config.downdifferential = 10;
++priv->gpu_devfreq_config.upthreshold = 65;
++priv->gpu_devfreq_config.downdifferential = 15;
+ 
+ mutex_init(&df->lock);
+ df->suspended = true;

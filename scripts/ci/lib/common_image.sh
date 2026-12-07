@@ -54,6 +54,9 @@ install_common_image_assets() {
     "tools/audio/gaokun3-mic-mode:/usr/local/bin/gaokun3-mic-mode"
     "tools/sensors/gaokun3-fetch-slpi-sensors.sh:/usr/local/bin/gaokun3-fetch-slpi-sensors"
     "tools/sensors/gaokun3-ssc-recover.sh:/usr/local/bin/gaokun3-ssc-recover"
+    "tools/sensors/gaokun3-rproc-kick.sh:/usr/local/bin/gaokun3-rproc-kick"
+    "tools/touchscreen-tuner/gaokun3-touch-mode:/usr/local/bin/gaokun3-touch-mode"
+    "tools/power/gaokun3-keyboard:/usr/local/bin/gaokun3-keyboard"
     "tools/userspace/build-userspace-debs.sh:/usr/local/bin/gaokun3-build-userspace-debs"
   )
   local service_assets=(
@@ -66,6 +69,7 @@ install_common_image_assets() {
     "tools/power/gaokun3-thermal-guard.service:/etc/systemd/system/gaokun3-thermal-guard.service"
     "tools/wifi/gaokun3-wifi-recover.service:/etc/systemd/system/gaokun3-wifi-recover.service"
     "tools/sensors/gaokun3-ssc-recover.service:/etc/systemd/system/gaokun3-ssc-recover.service"
+    "tools/sensors/gaokun3-rproc-kick.service:/etc/systemd/system/gaokun3-rproc-kick.service"
   )
   local data_assets=(
     "tools/audio/sc8280xp.conf:/usr/share/alsa/ucm2/Qualcomm/sc8280xp/sc8280xp.conf"

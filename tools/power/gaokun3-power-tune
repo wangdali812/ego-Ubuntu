@@ -77,3 +77,42 @@ fi
 if command -v gaokun3-thermal-ctl >/dev/null 2>&1; then
   gaokun3-thermal-ctl apply >/dev/null 2>&1 || true
 fi
+
+tune_gpu_and_wifi() {
+  local mode="$1" df gdev
+  for df in /sys/class/devfreq/*gpu*; do
+    [[ -d "$df" ]] || continue
+    [[ -w "$df/min_freq" ]] && echo 270000000 > "$df/min_freq" 2>/dev/null || true
+    if [[ "$mode" == "ac" ]]; then
+      [[ -w "$df/max_freq" ]] && echo 690000000 > "$df/max_freq" 2>/dev/null || true
+    else
+      [[ -w "$df/max_freq" ]] && echo 500000000 > "$df/max_freq" 2>/dev/null || true
+    fi
+  done
+  for gdev in /sys/devices/platform/soc@0/3d00000.gpu /sys/devices/platform/soc@0/*gpu*; do
+    [[ -d "$gdev/power" ]] || continue
+    [[ -w "$gdev/power/control" ]] && echo auto > "$gdev/power/control" 2>/dev/null || true
+    if [[ "$mode" == "ac" ]]; then
+      [[ -w "$gdev/power/autosuspend_delay_ms" ]] && echo 66 > "$gdev/power/autosuspend_delay_ms" 2>/dev/null || true
+    else
+      [[ -w "$gdev/power/autosuspend_delay_ms" ]] && echo 35 > "$gdev/power/autosuspend_delay_ms" 2>/dev/null || true
+    fi
+  done
+  if command -v iw >/dev/null 2>&1; then
+    local iface
+    for iface in /sys/class/net/wl*; do
+      [[ -d "$iface" ]] || continue
+      if [[ "$mode" == "ac" ]]; then
+        iw dev "$(basename "$iface")" set power_save off >/dev/null 2>&1 || true
+      else
+        iw dev "$(basename "$iface")" set power_save on >/dev/null 2>&1 || true
+      fi
+    done
+  fi
+}
+
+if is_ac_online; then
+  tune_gpu_and_wifi ac
+else
+  tune_gpu_and_wifi battery
+fi

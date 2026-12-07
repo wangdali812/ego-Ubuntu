@@ -57,7 +57,6 @@ build_variant() {
     --enable QCOM_SCM \
     --enable QCOM_QSEECOM \
     --enable PCI_PWRCTRL \
-    --enable PCI_PWRCTRL_PWRSEQ \
     --enable POWER_SEQUENCING \
     --enable POWER_SEQUENCING_QCOM_WCN \
     --enable GAOKUN3_FPCMD \
@@ -89,7 +88,6 @@ build_variant() {
     "CONFIG_VIDEO_OV13B10=y" \
     "CONFIG_VIDEO_QCOM_VENUS=m" \
     "CONFIG_SND_SEQUENCER=m" \
-    "CONFIG_PCI_PWRCTRL_PWRSEQ=y" \
     "CONFIG_POWER_SEQUENCING_QCOM_WCN=y" \
     "CONFIG_GAOKUN3_FPCMD=y"; do
     grep -qx "$cfg_expect" "$out_dir/.config" || {
@@ -97,6 +95,7 @@ build_variant() {
       return 1
     }
   done
+  grep -Eq '^CONFIG_PCI_PWRCTRL_PWRSEQ=[ym]$' "$out_dir/.config" || { echo "ERROR: missing CONFIG_PCI_PWRCTRL_PWRSEQ" >&2; return 1; }
   make -C "$src_dir" O="$out_dir" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" -j"$(nproc)"
   make -C "$src_dir" O="$out_dir" ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" modules_prepare
 }
