@@ -34,7 +34,7 @@ jobs:
           set -euxo pipefail
           mkdir -p bundle/gaokun3-enhancement-bundle reports
           docker run --rm \
-            -v "$PWD:/gaokun:ro" \
+            -v "$PWD:/gaokun" \
             -v "$PWD/bundle/gaokun3-enhancement-bundle:/out" \
             -v "$PWD/reports:/reports" \
             -e GAOKUN_DIR=/gaokun \
