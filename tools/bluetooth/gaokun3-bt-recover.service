@@ -1,0 +1,11 @@
+[Unit]
+Description=Self-heal WCN6855 Bluetooth if hci0 is missing after boot
+After=bluetooth.service patch-nvm-bdaddr.service
+Wants=bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/gaokun3-bt-recover
+
+[Install]
+WantedBy=multi-user.target

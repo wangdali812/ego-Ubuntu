@@ -42,6 +42,7 @@ if command -v systemctl >/dev/null 2>&1; then
     gaokun3-wifi-recover.service \
     gk3pend.service \
     gaokun3-rproc-kick.service \
+    gaokun3-bt-recover.service \
     fprintd.service >/dev/null 2>&1 || true
   if systemctl list-unit-files hexagonrpcd-sdsp.service >/dev/null 2>&1; then
     systemctl enable hexagonrpcd-sdsp.service >/dev/null 2>&1 || true
@@ -57,6 +58,7 @@ if command -v systemctl >/dev/null 2>&1; then
       gaokun3-thermal-guard.service \
       gk3pend.service \
     gaokun3-rproc-kick.service \
+    gaokun3-bt-recover.service \
       fprintd.service >/dev/null 2>&1 || true
     if [ -f /usr/share/qcom/sc8280xp/HUAWEI/gaokun3/sensors/sns_reg.conf ]; then
       systemctl restart hexagonrpcd-sdsp.service >/dev/null 2>&1 || true

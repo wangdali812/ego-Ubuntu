@@ -1,59 +1,22 @@
 From: gaokun3-ubuntu <noreply@users.noreply.github.com>
-Subject: [PATCH] iio-sensor-proxy: defer D-Bus object registration until sensors are opened
+Subject: [PATCH] iio-sensor-proxy: start polling for clients that claimed during SSC init
 
-libssc synchronous discovery/open calls iterate the default GMainContext.
-Registering the D-Bus object in bus_acquired_handler allows clients (e.g.
-GNOME Mutter) to invoke ClaimAccelerometer() before find_sensors() and
-driver_open() complete, permanently preventing driver_set_polling(TRUE).
-Defer object registration until all discovered sensors are opened.
+libssc synchronous discovery/open calls iterate the default GMainContext,
+allowing D-Bus clients (GNOME Mutter, gsd-power) to call Claim*() before
+driver_open() completes. Keep D-Bus objects registered so Claim*() never
+fails with UnknownMethod, and start polling as soon as driver_open() finishes
+whenever clients are already registered for that sensor.
 
 diff --git a/src/iio-sensor-proxy.c b/src/iio-sensor-proxy.c
-index 9c7e8cd..801d029 100644
+index 9c7e8cd..49d34d3 100644
 --- a/src/iio-sensor-proxy.c
 +++ b/src/iio-sensor-proxy.c
-@@ -723,22 +723,6 @@ bus_acquired_handler (GDBusConnection *connection,
-     };
- 	guint i;
+@@ -779,6 +779,8 @@ name_acquired_handler (GDBusConnection *connection,
+ 		}
  
--	g_dbus_connection_register_object (connection,
--					   SENSOR_PROXY_DBUS_PATH,
--					   data->introspection_data->interfaces[0],
--					   &interface_vtable,
--					   data,
--					   NULL,
--					   NULL);
--
--	g_dbus_connection_register_object (connection,
--					   SENSOR_PROXY_COMPASS_DBUS_PATH,
--					   data->introspection_data->interfaces[1],
--					   &compass_interface_vtable,
--					   data,
--					   NULL,
--					   NULL);
--
- 	/* Initialize DBus clients hash table before DBus is fully exposed */
- 	data->client = g_udev_client_new (subsystems);
+ 		DEVICE_FOR_TYPE(i) = sensor_device;
++		if (g_hash_table_size (data->clients[i]) > 0)
++			driver_set_polling (sensor_device, TRUE);
+ 	}
  
-@@ -784,6 +768,22 @@ name_acquired_handler (GDBusConnection *connection,
  	if (!any_sensors_left (data))
- 		goto bail;
- 
-+	g_dbus_connection_register_object (connection,
-+					   SENSOR_PROXY_DBUS_PATH,
-+					   data->introspection_data->interfaces[0],
-+					   &interface_vtable,
-+					   data,
-+					   NULL,
-+					   NULL);
-+
-+	g_dbus_connection_register_object (connection,
-+					   SENSOR_PROXY_COMPASS_DBUS_PATH,
-+					   data->introspection_data->interfaces[1],
-+					   &compass_interface_vtable,
-+					   data,
-+					   NULL,
-+					   NULL);
-+
- 	send_dbus_event (data, PROP_ALL);
- 	send_dbus_event (data, PROP_ALL_COMPASS);
- 	return;

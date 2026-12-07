@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Boot-time self-heal for WCN6855 Bluetooth UART (GK-W7X) when hci0 fails cold init
+set -euo pipefail
+
+TAG="gaokun3-bt-recover"
+say() { logger -t "$TAG" "$*" 2>/dev/null || echo "[$TAG] $*"; }
+
+# Give normal boot init 8 seconds first
+for _ in 1 2 3 4; do
+  if [[ -d /sys/class/bluetooth/hci0 ]]; then
+    exit 0
+  fi
+  sleep 2
+done
+
+say "hci0 not detected after boot; reloading hci_uart and restarting bluetooth"
+command -v rfkill >/dev/null 2>&1 && rfkill unblock bluetooth >/dev/null 2>&1 || true
+modprobe -r hci_uart btqca 2>/dev/null || true
+sleep 1
+modprobe btqca 2>/dev/null || true
+modprobe hci_uart 2>/dev/null || true
+sleep 3
+systemctl restart bluetooth.service 2>/dev/null || true
+if [[ -d /sys/class/bluetooth/hci0 ]]; then
+  say "hci0 recovered successfully"
+else
+  say "hci0 still absent after reload"
+fi

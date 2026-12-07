@@ -137,7 +137,7 @@ systemctl enable gdm NetworkManager ssh \
   patch-nvm-bdaddr.service gaokun3-audio-route.service \
   gaokun3-power-tune.service gaokun3-charge-limit.service \
   gaokun3-thermal-guard.service gaokun3-wifi-recover.service gk3pend.service fprintd.service \
-  hexagonrpcd-sdsp.service gaokun3-rproc-kick.service || true
+  hexagonrpcd-sdsp.service gaokun3-rproc-kick.service gaokun3-bt-recover.service || true
 systemctl --global enable gaokun3-jack-watch.service || true
 apt-get purge -y droid-juicer >/dev/null 2>&1 || true
 systemctl mask droid-juicer.service qcom-modem-setup.service || true

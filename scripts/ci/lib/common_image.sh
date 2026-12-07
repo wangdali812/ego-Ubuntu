@@ -38,6 +38,7 @@ install_common_image_assets() {
   fi
   local executable_assets=(
     "tools/bluetooth/patch-nvm-bdaddr.py:/usr/local/bin/patch-nvm-bdaddr.py"
+    "tools/bluetooth/gaokun3-bt-recover:/usr/local/bin/gaokun3-bt-recover"
     "tools/monitors/gdm-monitor-sync:/usr/local/bin/gdm-monitor-sync"
     "tools/monitors/gaokun3-xwayland-warmup:/usr/local/bin/gaokun3-xwayland-warmup"
     "tools/touchscreen-tuner/touchscreen-tune:/usr/local/bin/touchscreen-tune"
@@ -61,6 +62,7 @@ install_common_image_assets() {
   )
   local service_assets=(
     "tools/bluetooth/patch-nvm-bdaddr.service:/etc/systemd/system/patch-nvm-bdaddr.service"
+    "tools/bluetooth/gaokun3-bt-recover.service:/etc/systemd/system/gaokun3-bt-recover.service"
     "tools/monitors/gdm-monitor-sync.service:/etc/systemd/system/gdm-monitor-sync.service"
     "tools/image-assets/etc/systemd/system/gaokun3-audio-route.service:/etc/systemd/system/gaokun3-audio-route.service"
     "tools/stylus/gk3pend.service:/etc/systemd/system/gk3pend.service"

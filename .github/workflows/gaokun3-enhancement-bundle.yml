@@ -3,18 +3,18 @@ name: Build Enhancement Bundle - Ubuntu Gaokun3
 on:
   workflow_dispatch:
     inputs:
+      include_sensors:
+        description: Build patched sensor stack DEBs (hexagonrpcd + libssc + iio-sensor-proxy)
+        required: true
+        default: true
+        type: boolean
       include_libcamera:
         description: Build patched libcamera DEBs (SoftISP camera tint & flicker fixes)
         required: true
-        default: true
-        type: boolean
-      include_sensors:
-        description: Build patched sensor stack DEBs (hexagonrpcd + libssc + iio-sensor-proxy with SSC auto-brightness & auto-rotation)
-        required: true
-        default: true
+        default: false
         type: boolean
       include_mesa:
-        description: Build patched mesa-vulkan-drivers DEB (Turnip Vulkan fixes; heavy, may exceed 14GB runner disk)
+        description: Build patched mesa-vulkan-drivers DEB (heavy)
         required: true
         default: false
         type: boolean
@@ -23,140 +23,59 @@ permissions:
   contents: write
 
 jobs:
-  build-extras-deb:
+  build-and-publish-bundle:
     runs-on: ubuntu-24.04-arm
-    container:
-      image: ubuntu:26.04
     steps:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Install build dependencies
+      - name: Build gaokun3-extras and selected userspace DEBs in Ubuntu 26.04 container
         run: |
           set -euxo pipefail
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            gcc g++ make pkg-config dpkg-dev libssl-dev libsystemd-dev
-
-      - name: Build gaokun3-extras DEB
-        run: |
-          set -euxo pipefail
-          mkdir -p build-bundle/artifacts
-          chmod +x scripts/ci/80_build_gaokun3_extras_deb.sh
-          GAOKUN_DIR="$PWD" ARTIFACT_DIR="$PWD/build-bundle/artifacts" \
-            scripts/ci/80_build_gaokun3_extras_deb.sh
-
-      - name: Upload gaokun3-extras DEB
-        uses: actions/upload-artifact@v6
-        with:
-          name: bundle-extras-deb
-          path: build-bundle/artifacts/*.deb
-
-  build-libcamera-debs:
-    if: ${{ github.event.inputs.include_libcamera == 'true' }}
-    runs-on: ubuntu-24.04-arm
-    container:
-      image: ubuntu:26.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Build patched libcamera DEBs
-        run: |
-          set -euxo pipefail
-          chmod +x tools/userspace/build-userspace-debs.sh
-          GAOKUN_DIR="$PWD" OUT_DIR="$PWD/userspace-debs" \
-            tools/userspace/build-userspace-debs.sh libcamera
-
-      - name: Upload libcamera DEBs
-        uses: actions/upload-artifact@v6
-        with:
-          name: bundle-libcamera-debs
-          path: |
-            userspace-debs/*.deb
-            userspace-debs/*-patches.txt
-
-  build-sensors-debs:
-    if: ${{ github.event.inputs.include_sensors == 'true' }}
-    runs-on: ubuntu-24.04-arm
-    container:
-      image: ubuntu:26.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Build patched sensors stack DEBs (hexagonrpcd + libssc + iio-sensor-proxy)
-        run: |
-          set -euxo pipefail
-          chmod +x tools/userspace/build-userspace-debs.sh
-          GAOKUN_DIR="$PWD" OUT_DIR="$PWD/userspace-debs" \
-            tools/userspace/build-userspace-debs.sh sensors
-
-      - name: Upload sensors DEBs
-        uses: actions/upload-artifact@v6
-        with:
-          name: bundle-sensors-debs
-          path: |
-            userspace-debs/*.deb
-            userspace-debs/*-patches.txt
-
-  build-mesa-deb:
-    if: ${{ github.event.inputs.include_mesa == 'true' }}
-    runs-on: ubuntu-24.04-arm
-    container:
-      image: ubuntu:26.04
-    steps:
-      - name: Free host runner space note
-        run: df -h
-
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Build patched mesa-vulkan-drivers DEB
-        run: |
-          set -euxo pipefail
-          chmod +x tools/userspace/build-userspace-debs.sh
-          GAOKUN_DIR="$PWD" OUT_DIR="$PWD/userspace-debs" \
-            tools/userspace/build-userspace-debs.sh mesa
-
-      - name: Upload mesa-vulkan-drivers DEB
-        uses: actions/upload-artifact@v6
-        with:
-          name: bundle-mesa-deb
-          path: |
-            userspace-debs/*.deb
-            userspace-debs/*-patches.txt
-
-  publish-bundle:
-    needs: [build-extras-deb, build-libcamera-debs, build-sensors-debs, build-mesa-deb]
-    if: ${{ !cancelled() && needs.build-extras-deb.result == 'success' && (needs.build-libcamera-debs.result == 'success' || needs.build-libcamera-debs.result == 'skipped') && (needs.build-sensors-debs.result == 'success' || needs.build-sensors-debs.result == 'skipped') && (needs.build-mesa-deb.result == 'success' || needs.build-mesa-deb.result == 'skipped') }}
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - name: Download built DEBs
-        uses: actions/download-artifact@v5
-        with:
-          path: downloaded-debs
+          mkdir -p bundle/gaokun3-enhancement-bundle reports
+          docker run --rm \
+            -v "$PWD:/gaokun:ro" \
+            -v "$PWD/bundle/gaokun3-enhancement-bundle:/out" \
+            -v "$PWD/reports:/reports" \
+            -e GAOKUN_DIR=/gaokun \
+            -e ARTIFACT_DIR=/out \
+            -e OUT_DIR=/out \
+            -e INCLUDE_SENSORS="${{ github.event.inputs.include_sensors }}" \
+            -e INCLUDE_LIBCAMERA="${{ github.event.inputs.include_libcamera }}" \
+            -e INCLUDE_MESA="${{ github.event.inputs.include_mesa }}" \
+            ubuntu:26.04 bash -euxo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends gcc g++ make pkg-config dpkg-dev libssl-dev libsystemd-dev
+              bash /gaokun/scripts/ci/80_build_gaokun3_extras_deb.sh
+              if [[ "$INCLUDE_SENSORS" == "true" ]]; then
+                bash /gaokun/tools/userspace/build-userspace-debs.sh sensors
+              fi
+              if [[ "$INCLUDE_LIBCAMERA" == "true" ]]; then
+                bash /gaokun/tools/userspace/build-userspace-debs.sh libcamera
+              fi
+              if [[ "$INCLUDE_MESA" == "true" ]]; then
+                bash /gaokun/tools/userspace/build-userspace-debs.sh mesa
+              fi
+              mv /out/*-patches.txt /reports/ 2>/dev/null || true
+            '
 
       - name: Assemble bundle tarball & installer
         id: bundle
         run: |
           set -euxo pipefail
-          mkdir -p bundle/gaokun3-enhancement-bundle
-          find downloaded-debs -name '*.deb' -exec cp -a {} bundle/gaokun3-enhancement-bundle/ \;
-
           printf '%s\n' \
             '#!/usr/bin/env bash' \
             'set -euo pipefail' \
             'DIR="$(cd "$(dirname "$0")" && pwd)"' \
             'sudo apt-get update' \
-            'sudo apt-get install -y "$DIR"/*.deb' \
+            'sudo apt-get install -y --no-install-recommends --allow-downgrades "$DIR"/*.deb' \
+            'sudo apt-get purge -y droid-juicer >/dev/null 2>&1 || true' \
             'if [ ! -f /usr/share/qcom/sc8280xp/HUAWEI/gaokun3/sensors/sns_reg.conf ] && command -v gaokun3-fetch-slpi-sensors >/dev/null 2>&1; then' \
-            '  echo "==> Fetching SLPI sensor configs (requires cabextract & internet)..."' \
             '  sudo apt-get install -y cabextract unzip || true' \
-            '  sudo gaokun3-fetch-slpi-sensors || echo "NOTE: Run sudo gaokun3-fetch-slpi-sensors later to enable auto-rotation and auto-brightness."' \
+            '  sudo gaokun3-fetch-slpi-sensors || true' \
             'fi' \
-            'echo "Installation complete. Reboot recommended so all services & drivers reload cleanly."' \
+            'echo "Installation complete. Please reboot."' \
             > bundle/gaokun3-enhancement-bundle/install.sh
           chmod 0755 bundle/gaokun3-enhancement-bundle/install.sh
 
@@ -167,25 +86,15 @@ jobs:
           {
             echo "## Gaokun3 Ubuntu 26.04 Enhancement Bundle"
             echo ""
-            echo "Install without reflashing:"
-            echo ""
             echo '```bash'
             echo "tar -xzf ${TAR_NAME}"
             echo "cd gaokun3-enhancement-bundle"
-            echo "sudo ./install.sh"
+            echo "sudo ./install.sh && sudo reboot"
             echo '```'
             echo ""
             echo "### Included DEBs"
             for f in bundle/gaokun3-enhancement-bundle/*.deb; do
               echo "- \`$(basename "$f")\`"
-            done
-            for rpt in downloaded-debs/*/*-patches.txt; do
-              [ -f "$rpt" ] || continue
-              echo ""
-              echo "### Patch Report ($(basename "$rpt"))"
-              echo '```text'
-              cat "$rpt"
-              echo '```'
             done
           } > release-body.md
 
