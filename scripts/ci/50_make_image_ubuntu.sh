@@ -139,6 +139,8 @@ systemctl enable gdm NetworkManager ssh \
   gaokun3-thermal-guard.service gaokun3-wifi-recover.service gk3pend.service fprintd.service \
   hexagonrpcd-sdsp.service || true
 systemctl --global enable gaokun3-jack-watch.service || true
+apt-get purge -y droid-juicer >/dev/null 2>&1 || true
+systemctl mask droid-juicer.service qcom-modem-setup.service || true
 
 if [[ -f /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin ]]; then
   ALIAS_TARGET="$(readlink -f /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin)"

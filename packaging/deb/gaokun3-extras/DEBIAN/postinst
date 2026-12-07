@@ -47,6 +47,7 @@ if command -v systemctl >/dev/null 2>&1; then
   fi
   systemctl --global disable gaokun3-xwayland-warmup.service >/dev/null 2>&1 || true
   systemctl --global enable gaokun3-jack-watch.service >/dev/null 2>&1 || true
+  systemctl mask droid-juicer.service qcom-modem-setup.service >/dev/null 2>&1 || true
   if systemctl is-active -q dbus.service 2>/dev/null; then
     systemctl restart \
       gaokun3-audio-route.service \

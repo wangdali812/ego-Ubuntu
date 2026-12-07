@@ -353,7 +353,8 @@ jobs:
             sudo chroot "$ROOTFS_DIR" /bin/bash -euxo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
-              apt-get install -y --allow-downgrades /tmp/userspace-debs/*.deb
+              apt-get install -y --no-install-recommends --allow-downgrades /tmp/userspace-debs/*.deb
+              apt-get purge -y droid-juicer || true
               rm -rf /tmp/userspace-debs
               apt-get clean
             '

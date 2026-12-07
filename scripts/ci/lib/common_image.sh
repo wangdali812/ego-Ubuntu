@@ -126,6 +126,11 @@ install_common_image_assets() {
     "$gaokun_dir/tools/image-assets/etc/systemd/system/fprintd.service.d/override.conf" \
     "$rootfs_dir/etc/systemd/system/fprintd.service.d/override.conf"
 
+  $priv mkdir -p "$rootfs_dir/etc/systemd/system/hexagonrpcd.service.d"
+  $priv install -Dm644 \
+    "$gaokun_dir/tools/image-assets/etc/systemd/system/hexagonrpcd.service.d/override.conf" \
+    "$rootfs_dir/etc/systemd/system/hexagonrpcd.service.d/override.conf"
+
   $priv mkdir -p "$rootfs_dir/etc/systemd/system/hexagonrpcd-sdsp.service.d"
   $priv install -Dm644 \
     "$gaokun_dir/tools/image-assets/etc/systemd/system/hexagonrpcd-sdsp.service.d/override.conf" \
