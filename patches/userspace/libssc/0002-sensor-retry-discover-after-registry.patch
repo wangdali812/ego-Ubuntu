@@ -48,7 +48,7 @@ index aaf9c74..4c000f7 100644
  
  			discover(ctx->sensor, ctx->task);
  			return;
-@@ -370,13 +378,29 @@ report_received (SSCClient *self, guint32 msg_id, guint64 uid_high, guint64 uid_
+@@ -370,13 +378,30 @@ report_received (SSCClient *self, guint32 msg_id, guint64 uid_high, guint64 uid_
  			attribute (ctx->sensor, ctx->task);
  
  			return;
@@ -59,6 +59,7 @@ index aaf9c74..4c000f7 100644
  			ssc_suid_response__free_unpacked (suid_msg, NULL);
  
 +			if ((g_strcmp0 (priv->data_type, "accel") == 0 ||
++			     g_strcmp0 (priv->data_type, "gyro") == 0 ||
 +			     g_strcmp0 (priv->data_type, "ambient_light") == 0) &&
 +			    priv->discover_retries < MAX_DISCOVER_RETRIES) {
 +				priv->discover_retries++;
@@ -80,7 +81,7 @@ index aaf9c74..4c000f7 100644
  
  			g_task_return_boolean (ctx->task, FALSE);
  			g_clear_object (&ctx->task);
-@@ -659,6 +683,16 @@ discover (SSCSensor *self, GTask *task)
+@@ -659,6 +684,16 @@ discover (SSCSensor *self, GTask *task)
  
  /*****************************************************************************/
  
@@ -97,7 +98,7 @@ index aaf9c74..4c000f7 100644
  static void
  sensor_service_discovery_timeout (gpointer user_data)
  {
-@@ -669,6 +703,7 @@ sensor_service_discovery_timeout (gpointer user_data)
+@@ -669,6 +704,7 @@ sensor_service_discovery_timeout (gpointer user_data)
  	g_return_if_fail (priv->discovery_timeout_id);
  	priv->discovery_timeout_id = 0;
  
@@ -105,7 +106,7 @@ index aaf9c74..4c000f7 100644
  	g_clear_signal_handler (&priv->report_id, priv->client);
  
  	g_set_error_literal (&error, ssc_sensor_error_quark (), SSC_SENSOR_ERROR_NO_SERVICE,
-@@ -770,6 +805,7 @@ client_ready (SSCClient *client, GAsyncResult *result, gpointer user_data)
+@@ -770,6 +806,7 @@ client_ready (SSCClient *client, GAsyncResult *result, gpointer user_data)
  	/* Wait for sensor service before discovering sensor */
  	priv->service_available = FALSE;
  	priv->service_retries = 0;

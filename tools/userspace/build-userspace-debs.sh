@@ -307,7 +307,7 @@ build_iio_sensor_proxy() {
   local stage="$pkg_work/stage"
   local upstream_ver pkg_ver proxy_bin
   local iio_repo="${IIO_SENSOR_PROXY_REPO:-https://gitlab.freedesktop.org/hadess/iio-sensor-proxy.git}"
-  local iio_ref="${IIO_SENSOR_PROXY_REF:-main}"
+  local iio_ref="${IIO_SENSOR_PROXY_REF:-master}"
 
   mkdir -p "$pkg_work" "$OUT_DIR"
 
