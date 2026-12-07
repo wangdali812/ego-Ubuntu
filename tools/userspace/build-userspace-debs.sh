@@ -303,11 +303,14 @@ EOF
 
 build_iio_sensor_proxy() {
   local pkg_work="$BUILD_ROOT/iio-sensor-proxy"
-  local src_dir
+  local src_dir="$pkg_work/src"
+  local stage="$pkg_work/stage"
+  local upstream_ver pkg_ver proxy_bin
+  local iio_repo="${IIO_SENSOR_PROXY_REPO:-https://gitlab.freedesktop.org/hadess/iio-sensor-proxy.git}"
+  local iio_ref="${IIO_SENSOR_PROXY_REF:-main}"
 
   mkdir -p "$pkg_work" "$OUT_DIR"
 
-  # Ensure libssc0 + libssc-dev are installed so meson detects libssc
   if ! pkg-config --exists libssc 2>/dev/null; then
     if ! compgen -G "$BUILD_ROOT/libssc-debs/libssc-dev_*.deb" >/dev/null; then
       build_libssc
@@ -315,58 +318,71 @@ build_iio_sensor_proxy() {
     dpkg -i "$BUILD_ROOT"/libssc-debs/libssc0_*.deb "$BUILD_ROOT"/libssc-debs/libssc-dev_*.deb
   fi
 
-  echo "==> Installing build dependencies for iio-sensor-proxy"
-  DEBIAN_FRONTEND=noninteractive apt-get build-dep -y iio-sensor-proxy
-  apt-get clean
-  (
-    cd "$pkg_work"
-    apt-get source iio-sensor-proxy
-  )
-  src_dir="$(find "$pkg_work" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-  [[ -n "$src_dir" ]] || { echo "Missing unpacked source for iio-sensor-proxy" >&2; return 1; }
+  echo "==> Installing build dependencies for iio-sensor-proxy 3.9+"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    git ca-certificates meson ninja-build pkg-config \
+    libglib2.0-dev libgudev-1.0-dev libpolkit-gobject-1-dev systemd udev
 
-  # Enable SSC backend in debian/rules (replace disabled flag or append enabled flag)
-  if grep -q -- '-Dssc-support=' "$src_dir/debian/rules"; then
-    sed -i 's|-Dssc-support=[^[:space:]\\]*|-Dssc-support=enabled|g' "$src_dir/debian/rules"
-  elif grep -q 'dh_auto_configure --' "$src_dir/debian/rules"; then
-    sed -i 's|dh_auto_configure --|dh_auto_configure -- -Dssc-support=enabled|' "$src_dir/debian/rules"
-  elif grep -q 'dh_auto_configure' "$src_dir/debian/rules"; then
-    sed -i 's|dh_auto_configure|dh_auto_configure -- -Dssc-support=enabled|' "$src_dir/debian/rules"
-  else
-    printf '\noverride_dh_auto_configure:\n\tdh_auto_configure -- -Dssc-support=enabled\n' >> "$src_dir/debian/rules"
-  fi
+  echo "==> Cloning iio-sensor-proxy ($iio_ref) from $iio_repo"
+  git clone --depth 1 --branch "$iio_ref" "$iio_repo" "$src_dir"
 
   if [[ -d "$GAOKUN_DIR/patches/userspace/iio-sensor-proxy" ]]; then
     apply_patch_series "$src_dir" "$GAOKUN_DIR/patches/userspace/iio-sensor-proxy" iio-sensor-proxy "$OUT_DIR/iio-sensor-proxy-patches.txt"
   fi
-  bump_changelog "$src_dir" "Enable Qualcomm SSC (libssc) backend for gaokun3"
 
-  (
-    cd "$src_dir"
-    DEB_BUILD_OPTIONS="nocheck parallel=$(nproc)" dpkg-buildpackage -b -uc -us
-  )
+  upstream_ver="$(sed -n "s/^[[:space:]]*version[[:space:]]*:[[:space:]]*'\([^']*\)'.*/\1/p" "$src_dir/meson.build" | head -n 1)"
+  upstream_ver="${upstream_ver:-3.9}"
+  pkg_ver="${upstream_ver}${VERSION_SUFFIX}"
 
-  # Verify the built binary is actually linked against libssc
-  local built_deb
-  built_deb="$(find "$pkg_work" -maxdepth 1 -name 'iio-sensor-proxy_*.deb' ! -name '*-dbgsym_*' | head -n 1)"
-  [[ -n "$built_deb" ]] || { echo "Missing built iio-sensor-proxy DEB" >&2; return 1; }
-  dpkg-deb -f "$built_deb" Depends | grep -q 'libssc' || {
-    echo "WARNING: libssc not listed in Depends of $built_deb; checking ELF DT_NEEDED..." >&2
-    local verify_dir="$pkg_work/verify"
-    dpkg-deb -x "$built_deb" "$verify_dir"
-    local proxy_bin
-    proxy_bin="$(find "$verify_dir" -type f -name 'iio-sensor-proxy' | head -n 1)"
-    if [[ -n "$proxy_bin" ]] && ! readelf -d "$proxy_bin" | grep -q 'libssc'; then
-      echo "ERROR: Built iio-sensor-proxy is NOT linked against libssc!" >&2
-      return 1
-    fi
-  }
+  meson setup "$pkg_work/build" "$src_dir" \
+    --prefix=/usr \
+    --libexecdir=/usr/libexec \
+    -Dudevrulesdir=/usr/lib/udev/rules.d \
+    -Dsystemdsystemunitdir=/usr/lib/systemd/system \
+    -Dssc-support=enabled \
+    -Dtests=false \
+    -Dgtk-tests=false \
+    -Dgtk_doc=false
+  ninja -C "$pkg_work/build" -j"$(nproc)"
+  DESTDIR="$stage" ninja -C "$pkg_work/build" install
 
-  collect_runtime_debs iio-sensor-proxy "$pkg_work"
+  proxy_bin="$(find "$stage" -type f -name 'iio-sensor-proxy' | head -n 1)"
+  [[ -n "$proxy_bin" ]] || { echo "ERROR: built iio-sensor-proxy binary not found" >&2; return 1; }
+  if ! readelf -d "$proxy_bin" | grep -q 'libssc'; then
+    echo "ERROR: Built iio-sensor-proxy is NOT linked against libssc!" >&2
+    return 1
+  fi
+
+  mkdir -p "$stage/DEBIAN"
+  cat > "$stage/DEBIAN/control" <<'CTLEOF'
+Package: iio-sensor-proxy
+Version: __PKGVER__
+Architecture: __ARCH__
+Maintainer: gaokun3-ubuntu <noreply@users.noreply.github.com>
+Depends: libssc0, libc6, libglib2.0-0t64 | libglib2.0-0, libgudev-1.0-0, libpolkit-gobject-1-0
+Section: utils
+Priority: optional
+Description: IIO sensors to D-Bus proxy (gaokun3 build with Qualcomm SSC support)
+ Built from upstream 3.9+ with -Dssc-support=enabled against patched libssc.
+CTLEOF
+  sed -i -e "s|__PKGVER__|${pkg_ver}|g" -e "s|__ARCH__|${DEB_ARCH}|g" "$stage/DEBIAN/control"
+
+  cat > "$stage/DEBIAN/postinst" <<'POSTEOF'
+#!/bin/sh
+set -e
+if command -v udevadm >/dev/null 2>&1; then
+  udevadm control --reload-rules >/dev/null 2>&1 || true
+fi
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+POSTEOF
+  chmod 0755 "$stage/DEBIAN/postinst"
+
+  dpkg-deb --build --root-owner-group "$stage" "$OUT_DIR/iio-sensor-proxy_${pkg_ver}_${DEB_ARCH}.deb"
   rm -rf "$pkg_work"
-  echo "==> Collected runtime DEBs for iio-sensor-proxy in $OUT_DIR"
+  echo "==> Collected runtime DEB for iio-sensor-proxy (${pkg_ver}) in $OUT_DIR"
 }
-
 if [[ "$(id -u)" -ne 0 ]]; then
   echo "Run as root (sudo $0 $TARGET)" >&2
   exit 1
