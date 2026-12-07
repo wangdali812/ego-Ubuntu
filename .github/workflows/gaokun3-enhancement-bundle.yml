@@ -8,6 +8,11 @@ on:
         required: true
         default: true
         type: boolean
+      include_sensors:
+        description: Build patched sensor stack DEBs (hexagonrpcd + libssc + iio-sensor-proxy with SSC auto-brightness & auto-rotation)
+        required: true
+        default: true
+        type: boolean
       include_mesa:
         description: Build patched mesa-vulkan-drivers DEB (Turnip Vulkan fixes; heavy, may exceed 14GB runner disk)
         required: true
@@ -72,6 +77,30 @@ jobs:
             userspace-debs/*.deb
             userspace-debs/*-patches.txt
 
+  build-sensors-debs:
+    if: ${{ github.event.inputs.include_sensors == 'true' }}
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: ubuntu:26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build patched sensors stack DEBs (hexagonrpcd + libssc + iio-sensor-proxy)
+        run: |
+          set -euxo pipefail
+          chmod +x tools/userspace/build-userspace-debs.sh
+          GAOKUN_DIR="$PWD" OUT_DIR="$PWD/userspace-debs" \
+            tools/userspace/build-userspace-debs.sh sensors
+
+      - name: Upload sensors DEBs
+        uses: actions/upload-artifact@v6
+        with:
+          name: bundle-sensors-debs
+          path: |
+            userspace-debs/*.deb
+            userspace-debs/*-patches.txt
+
   build-mesa-deb:
     if: ${{ github.event.inputs.include_mesa == 'true' }}
     runs-on: ubuntu-24.04-arm
@@ -100,8 +129,8 @@ jobs:
             userspace-debs/*-patches.txt
 
   publish-bundle:
-    needs: [build-extras-deb, build-libcamera-debs, build-mesa-deb]
-    if: ${{ !cancelled() && needs.build-extras-deb.result == 'success' && (needs.build-libcamera-debs.result == 'success' || needs.build-libcamera-debs.result == 'skipped') && (needs.build-mesa-deb.result == 'success' || needs.build-mesa-deb.result == 'skipped') }}
+    needs: [build-extras-deb, build-libcamera-debs, build-sensors-debs, build-mesa-deb]
+    if: ${{ !cancelled() && needs.build-extras-deb.result == 'success' && (needs.build-libcamera-debs.result == 'success' || needs.build-libcamera-debs.result == 'skipped') && (needs.build-sensors-debs.result == 'success' || needs.build-sensors-debs.result == 'skipped') && (needs.build-mesa-deb.result == 'success' || needs.build-mesa-deb.result == 'skipped') }}
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Download built DEBs
@@ -122,6 +151,11 @@ jobs:
             'DIR="$(cd "$(dirname "$0")" && pwd)"' \
             'sudo apt-get update' \
             'sudo apt-get install -y "$DIR"/*.deb' \
+            'if [ ! -f /usr/share/qcom/sc8280xp/HUAWEI/gaokun3/sensors/sns_reg.conf ] && command -v gaokun3-fetch-slpi-sensors >/dev/null 2>&1; then' \
+            '  echo "==> Fetching SLPI sensor configs (requires cabextract & internet)..."' \
+            '  sudo apt-get install -y cabextract unzip || true' \
+            '  sudo gaokun3-fetch-slpi-sensors || echo "NOTE: Run sudo gaokun3-fetch-slpi-sensors later to enable auto-rotation and auto-brightness."' \
+            'fi' \
             'echo "Installation complete. Reboot recommended so all services & drivers reload cleanly."' \
             > bundle/gaokun3-enhancement-bundle/install.sh
           chmod 0755 bundle/gaokun3-enhancement-bundle/install.sh

@@ -1,0 +1,13 @@
+# Huawei MateBook E Go (gaokun3) SLPI / SSC sensors via /dev/fastrpc-sdsp
+#
+# 1. Upstream 80-iio-sensor-proxy.rules only tags fastrpc-sdsp* with
+#    "ssc-light ssc-compass" and omits "ssc-accel". Explicitly enable both
+#    ssc-accel (SH3001 IMU) and ssc-light (TCS3701 ALS) here.
+# 2. The SH3001 reports axes in the portrait panel frame while the system
+#    uses landscape natural orientation (90 deg rotated: x' = -y, y' = x, z' = z).
+#    Verify on-device with `monitor-sensor` and adjust signs if needed.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", \
+  ENV{IIO_SENSOR_PROXY_TYPE}="ssc-accel ssc-light", \
+  ENV{ACCEL_MOUNT_MATRIX}="0, -1, 0; 1, 0, 0; 0, 0, 1", \
+  ENV{ACCEL_LOCATION}="display", \
+  TAG+="systemd", ENV{SYSTEMD_WANTS}+="iio-sensor-proxy.service"

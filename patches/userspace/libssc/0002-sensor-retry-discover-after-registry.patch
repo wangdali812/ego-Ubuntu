@@ -1,0 +1,115 @@
+From: gaokun3-ubuntu <noreply@users.noreply.github.com>
+Subject: [PATCH 2/2] sensor: retry accel and ambient_light discovery after registry settles
+
+On Huawei MateBook E Go (gaokun3), the SLPI 'registry' sensor becomes available
+roughly 20 seconds before physical sensors (SH3001 accel, TCS3701 ambient_light)
+finish registering. Retry discovery on the same SSCClient for accel and
+ambient_light so iio-sensor-proxy does not race ahead of SLPI initialization.
+
+diff --git a/src/libssc-sensor.c b/src/libssc-sensor.c
+index aaf9c74..4c000f7 100644
+--- a/src/libssc-sensor.c
++++ b/src/libssc-sensor.c
+@@ -23,7 +23,9 @@
+ #include "libssc-sensor.h"
+ 
+ #define MAX_RETRIES 100
+-#define SENSOR_SERVICE_TIMEOUT_S 30
++#define MAX_DISCOVER_RETRIES 15
++#define DISCOVER_RETRY_DELAY_S 2
++#define SENSOR_SERVICE_TIMEOUT_S 60
+ 
+ enum {
+ 	PROP_NAME = 1,
+@@ -70,6 +72,8 @@ typedef struct _SSCSensorPrivate {
+ 	gboolean service_available;
+ 	guint service_retries;
+ 	guint discovery_timeout_id;
++	guint discover_retries;
++	guint discover_retry_id;
+ } SSCSensorPrivate;
+ 
+ static void async_initable_iface_init (GAsyncInitableIface *iface);
+@@ -84,6 +88,9 @@ wait_for_sensor_service (SSCSensor *self, GTask *task);
+ static void
+ discover (SSCSensor *self, GTask *task);
+ 
++static void
++discover_retry_cb (gpointer user_data);
++
+ static void
+ sensor_service_discovery_timeout (gpointer user_data);
+ 
+@@ -313,6 +320,7 @@ report_received (SSCClient *self, guint32 msg_id, guint64 uid_high, guint64 uid_
+ 			g_debug ("'registry' sensor available, discovering sensor now");
+ 
+ 			g_clear_handle_id (&priv->discovery_timeout_id, g_source_remove);
++	g_clear_handle_id (&priv->discover_retry_id, g_source_remove);
+ 
+ 			discover(ctx->sensor, ctx->task);
+ 			return;
+@@ -370,13 +378,29 @@ report_received (SSCClient *self, guint32 msg_id, guint64 uid_high, guint64 uid_
+ 			attribute (ctx->sensor, ctx->task);
+ 
+ 			return;
+-		/* No sensor available for specified data type, complete task */
++		/* No sensor available for specified data type, retry core sensors or complete task */
+ 		} else {
+-			g_debug ("No '%s' sensor available", priv->data_type);
+ 			ssc_suid_response__free_unpacked (suid_msg, NULL);
+ 
++			if ((g_strcmp0 (priv->data_type, "accel") == 0 ||
++			     g_strcmp0 (priv->data_type, "ambient_light") == 0) &&
++			    priv->discover_retries < MAX_DISCOVER_RETRIES) {
++				priv->discover_retries++;
++				g_debug ("No '%s' sensor registered yet, retrying in %ds (%u/%d)",
++					 priv->data_type, DISCOVER_RETRY_DELAY_S,
++					 priv->discover_retries, MAX_DISCOVER_RETRIES);
++				g_clear_handle_id (&priv->discover_retry_id, g_source_remove);
++				priv->discover_retry_id = g_timeout_add_seconds_once (DISCOVER_RETRY_DELAY_S,
++										      discover_retry_cb,
++										      ctx);
++				return;
++			}
++
++			g_debug ("No '%s' sensor available", priv->data_type);
++
+ 			g_clear_signal_handler (&priv->report_id, self);
+ 			g_clear_handle_id (&priv->discovery_timeout_id, g_source_remove);
++			g_clear_handle_id (&priv->discover_retry_id, g_source_remove);
+ 
+ 			g_task_return_boolean (ctx->task, FALSE);
+ 			g_clear_object (&ctx->task);
+@@ -659,6 +683,16 @@ discover (SSCSensor *self, GTask *task)
+ 
+ /*****************************************************************************/
+ 
++static void
++discover_retry_cb (gpointer user_data)
++{
++	ReportReceivedContext *ctx = user_data;
++	SSCSensorPrivate *priv = ssc_sensor_get_instance_private (ctx->sensor);
++
++	priv->discover_retry_id = 0;
++	discover (ctx->sensor, ctx->task);
++}
++
+ static void
+ sensor_service_discovery_timeout (gpointer user_data)
+ {
+@@ -669,6 +703,7 @@ sensor_service_discovery_timeout (gpointer user_data)
+ 	g_return_if_fail (priv->discovery_timeout_id);
+ 	priv->discovery_timeout_id = 0;
+ 
++	g_clear_handle_id (&priv->discover_retry_id, g_source_remove);
+ 	g_clear_signal_handler (&priv->report_id, priv->client);
+ 
+ 	g_set_error_literal (&error, ssc_sensor_error_quark (), SSC_SENSOR_ERROR_NO_SERVICE,
+@@ -770,6 +805,7 @@ client_ready (SSCClient *client, GAsyncResult *result, gpointer user_data)
+ 	/* Wait for sensor service before discovering sensor */
+ 	priv->service_available = FALSE;
+ 	priv->service_retries = 0;
++	priv->discover_retries = 0;
+ 	priv->discovery_timeout_id = g_timeout_add_seconds_once (SENSOR_SERVICE_TIMEOUT_S,
+ 								 sensor_service_discovery_timeout,
+ 								 ctx);

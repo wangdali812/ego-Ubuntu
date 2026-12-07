@@ -15,7 +15,7 @@ echo "cmdline:    $(cat /proc/cmdline 2>/dev/null || echo N/A)"
 section "Key Systemd Units"
 for u in systemd-modules-load.service fprintd.service gk3pend.service gaokun3-audio-route.service \
          gaokun3-power-tune.service gaokun3-charge-limit.service gaokun3-thermal-guard.service \
-         patch-nvm-bdaddr.service iio-sensor-proxy.service gdm-monitor-sync.service; do
+         patch-nvm-bdaddr.service hexagonrpcd-sdsp.service iio-sensor-proxy.service gdm-monitor-sync.service; do
   printf "  %-32s %s\n" "$u" "$(systemctl is-active "$u" 2>/dev/null || echo unknown)"
 done
 if command -v systemctl >/dev/null 2>&1 && systemctl is-failed -q systemd-modules-load.service 2>/dev/null; then
@@ -52,5 +52,6 @@ section "Sleep Stats"
 command -v gaokun3-s2idle-check >/dev/null 2>&1 && gaokun3-s2idle-check 2>&1 || true
 
 section "Camera & Sensors"
-dpkg-query -W -f='${Package} ${Version}\n' 'libcamera*' 'gstreamer1.0-libcamera' 'mesa-vulkan-drivers' 'iio-sensor-proxy' 'libssc*' 'fprintd' 2>/dev/null || true
+dpkg-query -W -f='${Package} ${Version}\n' 'libcamera*' 'gstreamer1.0-libcamera' 'mesa-vulkan-drivers' 'hexagonrpcd' 'iio-sensor-proxy' 'libssc*' 'fprintd' 2>/dev/null || true
+ls -l /dev/fastrpc-sdsp /usr/share/qcom/sc8280xp/HUAWEI/gaokun3/sensors/sns_reg.conf 2>&1 || true
 command -v v4l2-ctl >/dev/null 2>&1 && v4l2-ctl --list-devices 2>/dev/null || true

@@ -136,7 +136,8 @@ systemctl enable gdm NetworkManager ssh \
   gaokun-fix-x11-unix.service gdm-monitor-sync.service \
   patch-nvm-bdaddr.service gaokun3-audio-route.service \
   gaokun3-power-tune.service gaokun3-charge-limit.service \
-  gaokun3-thermal-guard.service gaokun3-wifi-recover.service gk3pend.service fprintd.service || true
+  gaokun3-thermal-guard.service gaokun3-wifi-recover.service gk3pend.service fprintd.service \
+  hexagonrpcd-sdsp.service || true
 systemctl --global enable gaokun3-jack-watch.service || true
 
 if [[ -f /lib/firmware/ath11k/WCN6855/hw2.1/board-2.bin ]]; then

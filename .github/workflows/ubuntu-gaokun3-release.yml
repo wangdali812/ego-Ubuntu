@@ -24,6 +24,16 @@ on:
         required: true
         default: true
         type: boolean
+      include_sensors_stack:
+        description: Build and bake patched sensor stack (hexagonrpcd + libssc + iio-sensor-proxy + SLPI configs) into image
+        required: true
+        default: true
+        type: boolean
+      include_libcamera:
+        description: Build and bake patched libcamera DEBs (SoftISP camera tint & flicker fixes) into image
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -36,9 +46,57 @@ jobs:
       kernel_tag: ${{ github.event.inputs.kernel_tag }}
     secrets: inherit
 
+  build-sensors-debs:
+    if: ${{ github.event.inputs.include_sensors_stack == 'true' }}
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: ubuntu:26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build patched sensors stack DEBs (hexagonrpcd + libssc + iio-sensor-proxy)
+        run: |
+          set -euxo pipefail
+          chmod +x tools/userspace/build-userspace-debs.sh
+          GAOKUN_DIR="$PWD" OUT_DIR="$PWD/userspace-debs" \
+            tools/userspace/build-userspace-debs.sh sensors
+
+      - name: Upload sensors DEBs
+        uses: actions/upload-artifact@v6
+        with:
+          name: image-sensors-debs
+          path: |
+            userspace-debs/*.deb
+            userspace-debs/*-patches.txt
+
+  build-libcamera-debs:
+    if: ${{ github.event.inputs.include_libcamera == 'true' }}
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: ubuntu:26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build patched libcamera DEBs
+        run: |
+          set -euxo pipefail
+          chmod +x tools/userspace/build-userspace-debs.sh
+          GAOKUN_DIR="$PWD" OUT_DIR="$PWD/userspace-debs" \
+            tools/userspace/build-userspace-debs.sh libcamera
+
+      - name: Upload libcamera DEBs
+        uses: actions/upload-artifact@v6
+        with:
+          name: image-libcamera-debs
+          path: |
+            userspace-debs/*.deb
+            userspace-debs/*-patches.txt
+
   build-and-release:
-    needs: build-package-debs
-    if: ${{ !cancelled() && (needs.build-package-debs.result == 'success' || needs.build-package-debs.result == 'skipped') }}
+    needs: [build-package-debs, build-sensors-debs, build-libcamera-debs]
+    if: ${{ !cancelled() && (needs.build-package-debs.result == 'success' || needs.build-package-debs.result == 'skipped') && (needs.build-sensors-debs.result == 'success' || needs.build-sensors-debs.result == 'skipped') && (needs.build-libcamera-debs.result == 'success' || needs.build-libcamera-debs.result == 'skipped') }}
     runs-on: ubuntu-24.04-arm
     env:
       TZ: UTC
@@ -65,7 +123,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             rsync kmod curl jq \
-            parted dosfstools e2fsprogs zstd xz-utils python3
+            parted dosfstools e2fsprogs zstd xz-utils python3 unzip cabextract
 
       - name: Prepare build workspace
         run: |
@@ -246,7 +304,7 @@ jobs:
               alsa-utils pipewire-alsa pulseaudio-utils \
               '"$EXTRA_PACKAGES"'
 
-            for opt_pkg in pipewire-libcamera qrtr-tools protection-domain-mapper; do
+            for opt_pkg in pipewire-libcamera qrtr-tools protection-domain-mapper hexagonrpcd cabextract; do
               if apt-cache show "$opt_pkg" >/dev/null 2>&1; then
                 apt-get install -y "$opt_pkg" || true
               fi
@@ -297,6 +355,54 @@ jobs:
           sudo umount "$ROOTFS_DIR/proc"
           sudo umount "$ROOTFS_DIR/sys"
           sudo umount "$ROOTFS_DIR/run"
+
+      - name: Download built userspace DEBs (sensors & libcamera)
+        if: ${{ github.event.inputs.include_sensors_stack == 'true' || github.event.inputs.include_libcamera == 'true' }}
+        uses: actions/download-artifact@v5
+        with:
+          path: ${{ env.WORKDIR }}/userspace-artifacts
+          pattern: image-*-debs
+          merge-multiple: true
+
+      - name: Install patched userspace DEBs and bake SLPI sensor configs into rootfs
+        if: ${{ github.event.inputs.include_sensors_stack == 'true' || github.event.inputs.include_libcamera == 'true' }}
+        run: |
+          set -euxo pipefail
+          if compgen -G "$WORKDIR/userspace-artifacts/*.deb" >/dev/null; then
+            sudo mkdir -p "$ROOTFS_DIR/tmp/userspace-debs"
+            sudo cp -a "$WORKDIR/userspace-artifacts/"*.deb "$ROOTFS_DIR/tmp/userspace-debs/"
+
+            sudo mv "$ROOTFS_DIR/etc/resolv.conf" "$ROOTFS_DIR/etc/resolv.conf.bak"
+            sudo cp /run/systemd/resolve/resolv.conf "$ROOTFS_DIR/etc/resolv.conf"
+
+            sudo mount --bind /dev "$ROOTFS_DIR/dev"
+            sudo mount --bind /dev/pts "$ROOTFS_DIR/dev/pts"
+            sudo mount -t proc proc "$ROOTFS_DIR/proc"
+            sudo mount -t sysfs sys "$ROOTFS_DIR/sys"
+            sudo mount -t tmpfs tmpfs "$ROOTFS_DIR/run"
+
+            sudo chroot "$ROOTFS_DIR" /bin/bash -euxo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --allow-downgrades /tmp/userspace-debs/*.deb
+              rm -rf /tmp/userspace-debs
+              apt-get clean
+            '
+
+            sudo umount "$ROOTFS_DIR/dev/pts"
+            sudo umount "$ROOTFS_DIR/dev"
+            sudo umount "$ROOTFS_DIR/proc"
+            sudo umount "$ROOTFS_DIR/sys"
+            sudo umount "$ROOTFS_DIR/run"
+            sudo rm -f "$ROOTFS_DIR/etc/resolv.conf"
+            sudo mv "$ROOTFS_DIR/etc/resolv.conf.bak" "$ROOTFS_DIR/etc/resolv.conf"
+          fi
+
+          if [[ "${{ github.event.inputs.include_sensors_stack }}" == "true" ]]; then
+            chmod +x tools/sensors/gaokun3-fetch-slpi-sensors.sh
+            sudo DEST_ROOT="$ROOTFS_DIR/usr/share/qcom/sc8280xp/HUAWEI/gaokun3" \
+              tools/sensors/gaokun3-fetch-slpi-sensors.sh
+          fi
 
       - name: Create disk image and configure boot
         run: |

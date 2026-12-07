@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Build patched Ubuntu 26.04 userspace DEBs (libcamera SoftISP/camera fixes,
-# mesa-vulkan-drivers Turnip fixes, and optional libssc ambient_light fix)
-# from Ubuntu apt sources + patches/userspace/*.
+# Build patched Ubuntu 26.04 userspace DEBs:
+#   - libcamera: SoftISP/camera fixes
+#   - mesa: Turnip Vulkan fixes
+#   - hexagonrpcd: strip trailing CR in SLPI FastRPC path segments
+#   - libssc: built from upstream with TCS3701 streaming ambient_light + SLPI settle retry patches
+#   - iio-sensor-proxy: rebuilt with -Dssc-support=enabled against patched libssc
+#   - sensors: convenience target (hexagonrpcd + libssc + iio-sensor-proxy)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -10,6 +14,10 @@ TARGET="${1:-all}"
 OUT_DIR="${OUT_DIR:-$PWD/userspace-debs}"
 BUILD_ROOT="${BUILD_ROOT:-$(mktemp -d)}"
 VERSION_SUFFIX="${VERSION_SUFFIX:-+gaokun31}"
+LIBSSC_REPO="${LIBSSC_REPO:-https://codeberg.org/DylanVanAssche/libssc.git}"
+LIBSSC_REF="${LIBSSC_REF:-main}"
+DEB_ARCH="${DEB_ARCH:-$(dpkg --print-architecture)}"
+MULTIARCH="${MULTIARCH:-$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo aarch64-linux-gnu)}"
 
 cleanup() {
   rm -rf "$BUILD_ROOT"
@@ -147,6 +155,14 @@ collect_runtime_debs() {
       case "$base" in
         libssc[0-9]*_*|libssc-tools_*) cp -a "$f" "$OUT_DIR/" ;;
       esac
+    elif [[ "$src_pkg" == "hexagonrpcd" ]]; then
+      case "$base" in
+        hexagonrpcd_*|libhexagonrpc*) cp -a "$f" "$OUT_DIR/" ;;
+      esac
+    elif [[ "$src_pkg" == "iio-sensor-proxy" ]]; then
+      case "$base" in
+        iio-sensor-proxy_*) cp -a "$f" "$OUT_DIR/" ;;
+      esac
     else
       cp -a "$f" "$OUT_DIR/"
     fi
@@ -185,6 +201,172 @@ build_pkg() {
   echo "==> Collected runtime DEBs for $src_pkg in $OUT_DIR"
 }
 
+build_libssc() {
+  local pkg_work="$BUILD_ROOT/libssc"
+  local src_dir="$pkg_work/src"
+  local stage="$pkg_work/stage"
+  local dev_out="$BUILD_ROOT/libssc-debs"
+  local upstream_ver pkg_ver
+
+  mkdir -p "$pkg_work" "$dev_out" "$OUT_DIR"
+  echo "==> Installing build dependencies for libssc"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    git ca-certificates meson ninja-build pkg-config \
+    libglib2.0-dev libqmi-glib-dev libprotobuf-c-dev protobuf-c-compiler protobuf-compiler
+
+  echo "==> Cloning libssc ($LIBSSC_REF) from $LIBSSC_REPO"
+  git clone --depth 1 --branch "$LIBSSC_REF" "$LIBSSC_REPO" "$src_dir"
+
+  if [[ -d "$GAOKUN_DIR/patches/userspace/libssc" ]]; then
+    apply_patch_series "$src_dir" "$GAOKUN_DIR/patches/userspace/libssc" libssc "$OUT_DIR/libssc-patches.txt"
+  fi
+
+  upstream_ver="$(sed -n "s/^[[:space:]]*version[[:space:]]*:[[:space:]]*'\([^']*\)'.*/\1/p" "$src_dir/meson.build" | head -n 1)"
+  upstream_ver="${upstream_ver:-0.4.0}"
+  pkg_ver="${upstream_ver}${VERSION_SUFFIX}"
+
+  meson setup "$pkg_work/build" "$src_dir" \
+    --prefix=/usr \
+    --libdir="lib/${MULTIARCH}" \
+    -Dbuildtype=release
+  ninja -C "$pkg_work/build" -j"$(nproc)"
+  DESTDIR="$stage" ninja -C "$pkg_work/build" install
+
+  # Package libssc0 (runtime shared library)
+  local rt_dir="$pkg_work/pkg-libssc0"
+  mkdir -p "$rt_dir/DEBIAN" "$rt_dir/usr/lib/${MULTIARCH}"
+  cp -a "$stage/usr/lib/${MULTIARCH}/libssc.so."* "$rt_dir/usr/lib/${MULTIARCH}/"
+  cat > "$rt_dir/DEBIAN/control" <<EOF
+Package: libssc0
+Version: ${pkg_ver}
+Architecture: ${DEB_ARCH}
+Maintainer: gaokun3-ubuntu <noreply@users.noreply.github.com>
+Depends: libc6, libglib2.0-0t64 | libglib2.0-0, libqmi-glib5, libprotobuf-c1
+Section: libs
+Priority: optional
+Description: Qualcomm Sensor Core (SSC) client library (gaokun3 patched)
+ Includes TCS3701 streaming ambient_light SUID selection and SLPI discovery
+ settle retries for Huawei MateBook E Go (gaokun3).
+EOF
+  local so_file so_ver
+  so_file="$(basename "$(find "$rt_dir/usr/lib/${MULTIARCH}" -maxdepth 1 -name 'libssc.so.*' | sort | head -n 1)")"
+  so_ver="${so_file#libssc.so.}"
+  so_ver="${so_ver%%.*}"
+  printf 'libssc %s libssc0 (>= %s)\n' "${so_ver:-2}" "${pkg_ver}" > "$rt_dir/DEBIAN/shlibs"
+  printf 'activate-noawait ldconfig\n' > "$rt_dir/DEBIAN/triggers"
+  dpkg-deb --build --root-owner-group "$rt_dir" "$dev_out/libssc0_${pkg_ver}_${DEB_ARCH}.deb"
+
+  # Package libssc-dev (headers + .so + pkg-config for iio-sensor-proxy build)
+  local dv_dir="$pkg_work/pkg-libssc-dev"
+  mkdir -p "$dv_dir/DEBIAN" "$dv_dir/usr/lib/${MULTIARCH}"
+  cp -a "$stage/usr/include" "$dv_dir/usr/"
+  cp -a "$stage/usr/lib/${MULTIARCH}/libssc.so" "$dv_dir/usr/lib/${MULTIARCH}/"
+  if [[ -d "$stage/usr/lib/${MULTIARCH}/pkgconfig" ]]; then
+    cp -a "$stage/usr/lib/${MULTIARCH}/pkgconfig" "$dv_dir/usr/lib/${MULTIARCH}/"
+  fi
+  cat > "$dv_dir/DEBIAN/control" <<EOF
+Package: libssc-dev
+Version: ${pkg_ver}
+Architecture: ${DEB_ARCH}
+Maintainer: gaokun3-ubuntu <noreply@users.noreply.github.com>
+Depends: libssc0 (= ${pkg_ver}), libglib2.0-dev, libqmi-glib-dev, libprotobuf-c-dev
+Section: libdevel
+Priority: optional
+Description: Qualcomm Sensor Core (SSC) client library development files (gaokun3 patched)
+EOF
+  dpkg-deb --build --root-owner-group "$dv_dir" "$dev_out/libssc-dev_${pkg_ver}_${DEB_ARCH}.deb"
+
+  # Package libssc-tools (ssccli diagnostic tool)
+  if [[ -x "$stage/usr/bin/ssccli" ]]; then
+    local tl_dir="$pkg_work/pkg-libssc-tools"
+    mkdir -p "$tl_dir/DEBIAN" "$tl_dir/usr/bin"
+    cp -a "$stage/usr/bin/ssccli" "$tl_dir/usr/bin/"
+    cat > "$tl_dir/DEBIAN/control" <<EOF
+Package: libssc-tools
+Version: ${pkg_ver}
+Architecture: ${DEB_ARCH}
+Maintainer: gaokun3-ubuntu <noreply@users.noreply.github.com>
+Depends: libssc0 (= ${pkg_ver}), libc6, libglib2.0-0t64 | libglib2.0-0
+Section: utils
+Priority: optional
+Description: Qualcomm Sensor Core (SSC) CLI diagnostic tool (ssccli)
+EOF
+    dpkg-deb --build --root-owner-group "$tl_dir" "$dev_out/libssc-tools_${pkg_ver}_${DEB_ARCH}.deb"
+  fi
+
+  cp -a "$dev_out"/libssc0_*.deb "$OUT_DIR/"
+  if compgen -G "$dev_out/libssc-tools_*.deb" >/dev/null; then
+    cp -a "$dev_out"/libssc-tools_*.deb "$OUT_DIR/"
+  fi
+  echo "==> Collected runtime DEBs for libssc in $OUT_DIR"
+}
+
+build_iio_sensor_proxy() {
+  local pkg_work="$BUILD_ROOT/iio-sensor-proxy"
+  local src_dir
+
+  mkdir -p "$pkg_work" "$OUT_DIR"
+
+  # Ensure libssc0 + libssc-dev are installed so meson detects libssc
+  if ! pkg-config --exists libssc 2>/dev/null; then
+    if ! compgen -G "$BUILD_ROOT/libssc-debs/libssc-dev_*.deb" >/dev/null; then
+      build_libssc
+    fi
+    dpkg -i "$BUILD_ROOT"/libssc-debs/libssc0_*.deb "$BUILD_ROOT"/libssc-debs/libssc-dev_*.deb
+  fi
+
+  echo "==> Installing build dependencies for iio-sensor-proxy"
+  DEBIAN_FRONTEND=noninteractive apt-get build-dep -y iio-sensor-proxy
+  apt-get clean
+  (
+    cd "$pkg_work"
+    apt-get source iio-sensor-proxy
+  )
+  src_dir="$(find "$pkg_work" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+  [[ -n "$src_dir" ]] || { echo "Missing unpacked source for iio-sensor-proxy" >&2; return 1; }
+
+  # Enable SSC backend in debian/rules (replace disabled flag or append enabled flag)
+  if grep -q -- '-Dssc-support=' "$src_dir/debian/rules"; then
+    sed -i 's|-Dssc-support=[^[:space:]\\]*|-Dssc-support=enabled|g' "$src_dir/debian/rules"
+  elif grep -q 'dh_auto_configure --' "$src_dir/debian/rules"; then
+    sed -i 's|dh_auto_configure --|dh_auto_configure -- -Dssc-support=enabled|' "$src_dir/debian/rules"
+  elif grep -q 'dh_auto_configure' "$src_dir/debian/rules"; then
+    sed -i 's|dh_auto_configure|dh_auto_configure -- -Dssc-support=enabled|' "$src_dir/debian/rules"
+  else
+    printf '\noverride_dh_auto_configure:\n\tdh_auto_configure -- -Dssc-support=enabled\n' >> "$src_dir/debian/rules"
+  fi
+
+  if [[ -d "$GAOKUN_DIR/patches/userspace/iio-sensor-proxy" ]]; then
+    apply_patch_series "$src_dir" "$GAOKUN_DIR/patches/userspace/iio-sensor-proxy" iio-sensor-proxy "$OUT_DIR/iio-sensor-proxy-patches.txt"
+  fi
+  bump_changelog "$src_dir" "Enable Qualcomm SSC (libssc) backend for gaokun3"
+
+  (
+    cd "$src_dir"
+    DEB_BUILD_OPTIONS="nocheck parallel=$(nproc)" dpkg-buildpackage -b -uc -us
+  )
+
+  # Verify the built binary is actually linked against libssc
+  local built_deb
+  built_deb="$(find "$pkg_work" -maxdepth 1 -name 'iio-sensor-proxy_*.deb' ! -name '*-dbgsym_*' | head -n 1)"
+  [[ -n "$built_deb" ]] || { echo "Missing built iio-sensor-proxy DEB" >&2; return 1; }
+  dpkg-deb -f "$built_deb" Depends | grep -q 'libssc' || {
+    echo "WARNING: libssc not listed in Depends of $built_deb; checking ELF DT_NEEDED..." >&2
+    local verify_dir="$pkg_work/verify"
+    dpkg-deb -x "$built_deb" "$verify_dir"
+    local proxy_bin
+    proxy_bin="$(find "$verify_dir" -type f -name 'iio-sensor-proxy' | head -n 1)"
+    if [[ -n "$proxy_bin" ]] && ! readelf -d "$proxy_bin" | grep -q 'libssc'; then
+      echo "ERROR: Built iio-sensor-proxy is NOT linked against libssc!" >&2
+      return 1
+    fi
+  }
+
+  collect_runtime_debs iio-sensor-proxy "$pkg_work"
+  rm -rf "$pkg_work"
+  echo "==> Collected runtime DEBs for iio-sensor-proxy in $OUT_DIR"
+}
+
 if [[ "$(id -u)" -ne 0 ]]; then
   echo "Run as root (sudo $0 $TARGET)" >&2
   exit 1
@@ -202,12 +384,29 @@ case "$TARGET" in
   mesa)
     build_pkg mesa "$GAOKUN_DIR/patches/userspace/mesa" mesa
     ;;
+  hexagonrpcd)
+    build_pkg hexagonrpcd "$GAOKUN_DIR/patches/userspace/hexagonrpcd" hexagonrpcd
+    ;;
+  libssc)
+    build_libssc
+    ;;
+  iio-sensor-proxy)
+    build_iio_sensor_proxy
+    ;;
+  sensors)
+    build_pkg hexagonrpcd "$GAOKUN_DIR/patches/userspace/hexagonrpcd" hexagonrpcd
+    build_libssc
+    build_iio_sensor_proxy
+    ;;
   all)
     build_pkg libcamera "$GAOKUN_DIR/patches/userspace/libcamera" libcamera
     build_pkg mesa "$GAOKUN_DIR/patches/userspace/mesa" mesa
+    build_pkg hexagonrpcd "$GAOKUN_DIR/patches/userspace/hexagonrpcd" hexagonrpcd
+    build_libssc
+    build_iio_sensor_proxy
     ;;
   *)
-    echo "Usage: $0 [libcamera|mesa|all]" >&2
+    echo "Usage: $0 [libcamera|mesa|hexagonrpcd|libssc|iio-sensor-proxy|sensors|all]" >&2
     exit 1
     ;;
 esac

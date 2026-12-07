@@ -52,6 +52,7 @@ install_common_image_assets() {
     "tools/diag/gaokun3-diag:/usr/local/bin/gaokun3-diag"
     "tools/audio/gaokun3-jack-watch:/usr/local/bin/gaokun3-jack-watch"
     "tools/audio/gaokun3-mic-mode:/usr/local/bin/gaokun3-mic-mode"
+    "tools/sensors/gaokun3-fetch-slpi-sensors.sh:/usr/local/bin/gaokun3-fetch-slpi-sensors"
     "tools/userspace/build-userspace-debs.sh:/usr/local/bin/gaokun3-build-userspace-debs"
   )
   local service_assets=(
@@ -122,6 +123,11 @@ install_common_image_assets() {
   $priv install -Dm644 \
     "$gaokun_dir/tools/image-assets/etc/systemd/system/fprintd.service.d/override.conf" \
     "$rootfs_dir/etc/systemd/system/fprintd.service.d/override.conf"
+
+  $priv mkdir -p "$rootfs_dir/etc/systemd/system/hexagonrpcd-sdsp.service.d"
+  $priv install -Dm644 \
+    "$gaokun_dir/tools/image-assets/etc/systemd/system/hexagonrpcd-sdsp.service.d/override.conf" \
+    "$rootfs_dir/etc/systemd/system/hexagonrpcd-sdsp.service.d/override.conf"
 
   $priv mkdir -p "$rootfs_dir/etc/systemd/system/iio-sensor-proxy.service.d"
   $priv install -Dm644 \

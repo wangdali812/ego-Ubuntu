@@ -1,0 +1,20 @@
+From: gaokun3-ubuntu <noreply@users.noreply.github.com>
+Subject: [PATCH] hexagonfs: strip trailing CR from path segments
+
+Windows-compiled Qualcomm SLPI DSP firmware on Huawei MateBook E Go (gaokun3)
+sends FastRPC paths whose segments end with '\r' (CR). Strip trailing CR bytes
+in copy_segment_and_advance() so standard Linux directory trees resolve cleanly.
+
+diff --git a/hexagonrpcd/hexagonfs.c b/hexagonrpcd/hexagonfs.c
+index bd9f353..02d2387 100644
+--- a/hexagonrpcd/hexagonfs.c
++++ b/hexagonrpcd/hexagonfs.c
+@@ -46,6 +46,8 @@ static char *copy_segment_and_advance(const char *path,
+ 	}
+ 
+ 	segment_len = next_tmp - path;
++	while (segment_len > 0 && path[segment_len - 1] == '\r')
++		segment_len--;
+ 
+ 	while (*next_tmp == '/')
+ 		next_tmp++;

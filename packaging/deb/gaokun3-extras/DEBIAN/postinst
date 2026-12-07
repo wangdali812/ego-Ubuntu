@@ -27,7 +27,7 @@ fi
 
 if command -v udevadm >/dev/null 2>&1; then
   udevadm control --reload-rules >/dev/null 2>&1 || true
-  udevadm trigger --subsystem-match=drm --subsystem-match=dma_heap >/dev/null 2>&1 || true
+  udevadm trigger --subsystem-match=drm --subsystem-match=dma_heap --subsystem-match=misc >/dev/null 2>&1 || true
 fi
 
 if command -v systemctl >/dev/null 2>&1; then
@@ -42,6 +42,9 @@ if command -v systemctl >/dev/null 2>&1; then
     gaokun3-wifi-recover.service \
     gk3pend.service \
     fprintd.service >/dev/null 2>&1 || true
+  if systemctl list-unit-files hexagonrpcd-sdsp.service >/dev/null 2>&1; then
+    systemctl enable hexagonrpcd-sdsp.service >/dev/null 2>&1 || true
+  fi
   systemctl --global disable gaokun3-xwayland-warmup.service >/dev/null 2>&1 || true
   systemctl --global enable gaokun3-jack-watch.service >/dev/null 2>&1 || true
   if systemctl is-active -q dbus.service 2>/dev/null; then
@@ -52,5 +55,9 @@ if command -v systemctl >/dev/null 2>&1; then
       gaokun3-thermal-guard.service \
       gk3pend.service \
       fprintd.service >/dev/null 2>&1 || true
+    if [ -f /usr/share/qcom/sc8280xp/HUAWEI/gaokun3/sensors/sns_reg.conf ]; then
+      systemctl restart hexagonrpcd-sdsp.service >/dev/null 2>&1 || true
+      systemctl restart iio-sensor-proxy.service >/dev/null 2>&1 || true
+    fi
   fi
 fi
