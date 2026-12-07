@@ -212,7 +212,7 @@ build_libssc() {
   echo "==> Installing build dependencies for libssc"
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     git ca-certificates meson ninja-build pkg-config \
-    libglib2.0-dev libqmi-glib-dev libprotobuf-c-dev protobuf-c-compiler protobuf-compiler
+    libglib2.0-dev libqmi-glib-dev libprotobuf-c-dev protobuf-c-compiler protobuf-compiler python3-dev
 
   echo "==> Cloning libssc ($LIBSSC_REF) from $LIBSSC_REPO"
   git clone --depth 1 --branch "$LIBSSC_REF" "$LIBSSC_REPO" "$src_dir"

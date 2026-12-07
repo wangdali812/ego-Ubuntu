@@ -22,7 +22,7 @@ on:
       rebuild_package_debs:
         description: Rebuild gaokun package DEBs before image build
         required: true
-        default: true
+        default: false
         type: boolean
       include_sensors_stack:
         description: Build and bake patched sensor stack (hexagonrpcd + libssc + iio-sensor-proxy + SLPI configs) into image
@@ -46,57 +46,9 @@ jobs:
       kernel_tag: ${{ github.event.inputs.kernel_tag }}
     secrets: inherit
 
-  build-sensors-debs:
-    if: ${{ github.event.inputs.include_sensors_stack == 'true' }}
-    runs-on: ubuntu-24.04-arm
-    container:
-      image: ubuntu:26.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Build patched sensors stack DEBs (hexagonrpcd + libssc + iio-sensor-proxy)
-        run: |
-          set -euxo pipefail
-          chmod +x tools/userspace/build-userspace-debs.sh
-          GAOKUN_DIR="$PWD" OUT_DIR="$PWD/userspace-debs" \
-            tools/userspace/build-userspace-debs.sh sensors
-
-      - name: Upload sensors DEBs
-        uses: actions/upload-artifact@v6
-        with:
-          name: image-sensors-debs
-          path: |
-            userspace-debs/*.deb
-            userspace-debs/*-patches.txt
-
-  build-libcamera-debs:
-    if: ${{ github.event.inputs.include_libcamera == 'true' }}
-    runs-on: ubuntu-24.04-arm
-    container:
-      image: ubuntu:26.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Build patched libcamera DEBs
-        run: |
-          set -euxo pipefail
-          chmod +x tools/userspace/build-userspace-debs.sh
-          GAOKUN_DIR="$PWD" OUT_DIR="$PWD/userspace-debs" \
-            tools/userspace/build-userspace-debs.sh libcamera
-
-      - name: Upload libcamera DEBs
-        uses: actions/upload-artifact@v6
-        with:
-          name: image-libcamera-debs
-          path: |
-            userspace-debs/*.deb
-            userspace-debs/*-patches.txt
-
   build-and-release:
-    needs: [build-package-debs, build-sensors-debs, build-libcamera-debs]
-    if: ${{ !cancelled() && (needs.build-package-debs.result == 'success' || needs.build-package-debs.result == 'skipped') && (needs.build-sensors-debs.result == 'success' || needs.build-sensors-debs.result == 'skipped') && (needs.build-libcamera-debs.result == 'success' || needs.build-libcamera-debs.result == 'skipped') }}
+    needs: build-package-debs
+    if: ${{ !cancelled() && (needs.build-package-debs.result == 'success' || needs.build-package-debs.result == 'skipped') }}
     runs-on: ubuntu-24.04-arm
     env:
       TZ: UTC
@@ -356,13 +308,30 @@ jobs:
           sudo umount "$ROOTFS_DIR/sys"
           sudo umount "$ROOTFS_DIR/run"
 
-      - name: Download built userspace DEBs (sensors & libcamera)
+      - name: Build patched userspace DEBs (sensors & libcamera) in Ubuntu 26.04 container
         if: ${{ github.event.inputs.include_sensors_stack == 'true' || github.event.inputs.include_libcamera == 'true' }}
-        uses: actions/download-artifact@v5
-        with:
-          path: ${{ env.WORKDIR }}/userspace-artifacts
-          pattern: image-*-debs
-          merge-multiple: true
+        run: |
+          set -euxo pipefail
+          mkdir -p "$WORKDIR/userspace-artifacts"
+          if [[ "${{ github.event.inputs.include_sensors_stack }}" == "true" ]]; then
+            docker run --rm \
+              -v "$GAOKUN_DIR:/gaokun:ro" \
+              -v "$WORKDIR/userspace-artifacts:/out" \
+              -e GAOKUN_DIR=/gaokun \
+              -e OUT_DIR=/out \
+              ubuntu:26.04 \
+              bash /gaokun/tools/userspace/build-userspace-debs.sh sensors
+          fi
+          if [[ "${{ github.event.inputs.include_libcamera }}" == "true" ]]; then
+            docker run --rm \
+              -v "$GAOKUN_DIR:/gaokun:ro" \
+              -v "$WORKDIR/userspace-artifacts:/out" \
+              -e GAOKUN_DIR=/gaokun \
+              -e OUT_DIR=/out \
+              ubuntu:26.04 \
+              bash /gaokun/tools/userspace/build-userspace-debs.sh libcamera
+          fi
+          ls -la "$WORKDIR/userspace-artifacts"
 
       - name: Install patched userspace DEBs and bake SLPI sensor configs into rootfs
         if: ${{ github.event.inputs.include_sensors_stack == 'true' || github.event.inputs.include_libcamera == 'true' }}
@@ -426,6 +395,7 @@ jobs:
           echo "release_body_file=$RELEASE_BODY_FILE" >> "$GITHUB_OUTPUT"
 
       - name: Upload build artifacts (workflow)
+        continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
           name: ubuntu-gaokun3-build
