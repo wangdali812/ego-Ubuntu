@@ -13,47 +13,47 @@ index 9c7e8cd..801d029 100644
 +++ b/src/iio-sensor-proxy.c
 @@ -723,22 +723,6 @@ bus_acquired_handler (GDBusConnection *connection,
      };
- guint i;
+ 	guint i;
  
--g_dbus_connection_register_object (connection,
--   SENSOR_PROXY_DBUS_PATH,
--   data->introspection_data->interfaces[0],
--   &interface_vtable,
--   data,
--   NULL,
--   NULL);
+-	g_dbus_connection_register_object (connection,
+-					   SENSOR_PROXY_DBUS_PATH,
+-					   data->introspection_data->interfaces[0],
+-					   &interface_vtable,
+-					   data,
+-					   NULL,
+-					   NULL);
 -
--g_dbus_connection_register_object (connection,
--   SENSOR_PROXY_COMPASS_DBUS_PATH,
--   data->introspection_data->interfaces[1],
--   &compass_interface_vtable,
--   data,
--   NULL,
--   NULL);
+-	g_dbus_connection_register_object (connection,
+-					   SENSOR_PROXY_COMPASS_DBUS_PATH,
+-					   data->introspection_data->interfaces[1],
+-					   &compass_interface_vtable,
+-					   data,
+-					   NULL,
+-					   NULL);
 -
- /* Initialize DBus clients hash table before DBus is fully exposed */
- data->client = g_udev_client_new (subsystems);
+ 	/* Initialize DBus clients hash table before DBus is fully exposed */
+ 	data->client = g_udev_client_new (subsystems);
  
 @@ -784,6 +768,22 @@ name_acquired_handler (GDBusConnection *connection,
- if (!any_sensors_left (data))
- goto bail;
+ 	if (!any_sensors_left (data))
+ 		goto bail;
  
-+g_dbus_connection_register_object (connection,
-+   SENSOR_PROXY_DBUS_PATH,
-+   data->introspection_data->interfaces[0],
-+   &interface_vtable,
-+   data,
-+   NULL,
-+   NULL);
++	g_dbus_connection_register_object (connection,
++					   SENSOR_PROXY_DBUS_PATH,
++					   data->introspection_data->interfaces[0],
++					   &interface_vtable,
++					   data,
++					   NULL,
++					   NULL);
 +
-+g_dbus_connection_register_object (connection,
-+   SENSOR_PROXY_COMPASS_DBUS_PATH,
-+   data->introspection_data->interfaces[1],
-+   &compass_interface_vtable,
-+   data,
-+   NULL,
-+   NULL);
++	g_dbus_connection_register_object (connection,
++					   SENSOR_PROXY_COMPASS_DBUS_PATH,
++					   data->introspection_data->interfaces[1],
++					   &compass_interface_vtable,
++					   data,
++					   NULL,
++					   NULL);
 +
- send_dbus_event (data, PROP_ALL);
- send_dbus_event (data, PROP_ALL_COMPASS);
- return;
+ 	send_dbus_event (data, PROP_ALL);
+ 	send_dbus_event (data, PROP_ALL_COMPASS);
+ 	return;
