@@ -79,6 +79,10 @@ show_status() {
   else
     echo "Factory 3D LUT:    ACPI DLUT not readable (may need root)"
   fi
+  local cs="$(grep -h -A8 'DSI-1' /sys/kernel/debug/dri/*/state 2>/dev/null | awk -F= '/colorspace=/{print $2; exit}' || true)"
+  if [[ -n "$cs" ]]; then
+    echo "DRM Colorspace:    $cs (Default/DCI-P3=P3 LUT, BT709_YCC=sRGB LUT)"
+  fi
   if [[ -r /sys/module/msm/parameters/panel_calibration ]]; then
     echo "msm.panel_cal:     $(cat /sys/module/msm/parameters/panel_calibration 2>/dev/null || echo N/A)"
   fi

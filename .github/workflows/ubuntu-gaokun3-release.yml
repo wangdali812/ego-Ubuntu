@@ -256,7 +256,7 @@ jobs:
               alsa-utils pipewire-alsa pulseaudio-utils \
               '"$EXTRA_PACKAGES"'
 
-            for opt_pkg in pipewire-libcamera qrtr-tools protection-domain-mapper hexagonrpcd cabextract; do
+            for opt_pkg in pipewire-libcamera qrtr-tools protection-domain-mapper hexagonrpcd cabextract easyeffects; do
               if apt-cache show "$opt_pkg" >/dev/null 2>&1; then
                 apt-get install -y "$opt_pkg" || true
               fi
