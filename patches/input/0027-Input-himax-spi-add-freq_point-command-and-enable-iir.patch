@@ -1,0 +1,126 @@
+From: wangdali812 <wangdali812@users.noreply.github.com>
+Subject: [PATCH] Input: himax-spi: add 0x0c freq_point / calibrate sysfs and enable GridIIR
+
+Expose /sys/bus/spi/devices/*/algo/freq_point (0 = 75 kHz default,
+1 = 113 kHz) via Himax AFE command 0x0c and calibrate via 0x01, re-apply
+non-zero freq_point across panel/IC reinit, and enable GridIIR temporal
+filtering (iir_enabled = true) by default to suppress charger ripple.
+
+Origin: local
+Upstream-Status: Pending
+---
+diff --git a/drivers/input/touchscreen/himax-spi-core.c b/drivers/input/touchscreen/himax-spi-core.c
+index e7b2922..e01aeea 100644
+--- a/drivers/input/touchscreen/himax-spi-core.c
++++ b/drivers/input/touchscreen/himax-spi-core.c
+@@ -141,6 +141,7 @@ struct himax_ts_data {
+ 	struct delayed_work panel_reinit_work;
+ 	/* IC command mailbox and IDLE, see himax_send_command() */
+ 	u8 cmd_slot;
++	u8 freq_point;
+ 	u8 idle_state;
+ 	u8 idle_requests;
+ 	bool ic_idle;
+@@ -797,6 +798,8 @@ static int himax_hw_reinit(struct himax_ts_data *ts, bool check_crc)
+ 		dev_err(ts->dev, "%s: power-on init failed\n", __func__);
+ 	else if (himax_cmd_clear(ts))
+ 		dev_warn(ts->dev, "%s: clearing the command mailbox failed\n", __func__);
++	else if (ts->freq_point)
++		himax_send_command(ts, HIMAX_CMD_FREQ_POINT, ts->freq_point);
+ 
+ out_enable_irq:
+ 	if (!ret)
+@@ -1270,6 +1273,61 @@ struct ssize_t contacts_log_show(struct device *dev,
+ }
+ static DEVICE_ATTR_RO(contacts_log);
+ 
++static ssize_t freq_point_show(struct device *dev,
++			       struct device_attribute *attr, char *buf)
++{
++	struct himax_ts_data *ts = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%u\n", (unsigned)ts->freq_point);
++}
++
++static ssize_t freq_point_store(struct device *dev,
++				struct device_attribute *attr,
++				const char *buf, size_t count)
++{
++	struct himax_ts_data *ts = dev_get_drvdata(dev);
++	u8 val;
++	int ret;
++
++	ret = kstrtou8(buf, 0, &val);
++	if (ret)
++		return ret;
++	if (val >= 2)
++		return -EINVAL;
++
++	mutex_lock(&ts->op_lock);
++	ts->freq_point = val;
++	if (!ts->shutting_down && ts->panel_enabled)
++		ret = himax_send_command(ts, HIMAX_CMD_FREQ_POINT, val);
++	mutex_unlock(&ts->op_lock);
++
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_RW(freq_point);
++
++static ssize_t calibrate_store(struct device *dev,
++			       struct device_attribute *attr,
++			       const char *buf, size_t count)
++{
++	struct himax_ts_data *ts = dev_get_drvdata(dev);
++	bool val;
++	int ret;
++
++	ret = kstrtobool(buf, &val);
++	if (ret)
++		return ret;
++	if (!val)
++		return count;
++
++	mutex_lock(&ts->op_lock);
++	if (!ts->shutting_down && ts->panel_enabled)
++		ret = himax_send_command(ts, HIMAX_CMD_START_CAL, 0);
++	mutex_unlock(&ts->op_lock);
++
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_WO(calibrate);
++
+ static struct attribute *hx_algo_attrs[] = {
+ 	&dev_attr_baseline_mode.attr,
+ 	&dev_attr_baseline_fw_finger.attr,
+@@ -1332,6 +1390,8 @@ static struct attribute *hx_algo_attrs[] = {
+ 	&dev_attr_track_filter_beta.attr,
+ 	&dev_attr_track_filter_dcutoff.attr,
+ 	&dev_attr_idle_ms.attr,
++	&dev_attr_freq_point.attr,
++	&dev_attr_calibrate.attr,
+ 	&dev_attr_stats.attr,
+ 	&dev_attr_contacts_log.attr,
+ 	NULL,
+@@ -1544,7 +1604,9 @@ EXPORT_SYMBOL_GPL(himax_hx83121a_pen_active);
+ #define HIMAX_CMD_SLOT_ADDR		0x10007550
+ #define HIMAX_CMD_SLOTS			5
+ #define HIMAX_CMD_PTR_ADDR		0x1000753c
++#define HIMAX_CMD_START_CAL		0x01
+ #define HIMAX_CMD_ENTER_IDLE		0x0a
++#define HIMAX_CMD_FREQ_POINT		0x0c
+ /* Status word 0 is 1 while the IC scans in IDLE. */
+ #define HIMAX_STATUS_IDLE		0
+ 
+diff --git a/drivers/input/touchscreen/hx-algo.c b/drivers/input/touchscreen/hx-algo.c
+index 3f2ce8e..3a29345 100644
+--- a/drivers/input/touchscreen/hx-algo.c
++++ b/drivers/input/touchscreen/hx-algo.c
+@@ -48,7 +48,7 @@ void hx_algo_init_defaults(struct hx_algo *algo)
+ 	algo->cmf_mode           = 3;    /* rows and columns            */
+ 	algo->cmf_exclusion      = 250;
+ 	algo->cmf_max_correction = 500;
+-	algo->iir_enabled        = false;
++	algo->iir_enabled        = true;
+ 	algo->iir_decay_weight   = 200;
+ 	algo->iir_decay_step     = 80;
+ 	algo->iir_noise_floor    = 5;
