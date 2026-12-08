@@ -9,11 +9,9 @@ filtering (iir_enabled = true) by default to suppress charger ripple.
 Origin: local
 Upstream-Status: Pending
 ---
-diff --git a/drivers/input/touchscreen/himax-spi-core.c b/drivers/input/touchscreen/himax-spi-core.c
-index e7b2922..e01aeea 100644
 --- a/drivers/input/touchscreen/himax-spi-core.c
 +++ b/drivers/input/touchscreen/himax-spi-core.c
-@@ -141,6 +141,7 @@ struct himax_ts_data {
+@@ -141,6 +141,7 @@
  	struct delayed_work panel_reinit_work;
  	/* IC command mailbox and IDLE, see himax_send_command() */
  	u8 cmd_slot;
@@ -21,7 +19,17 @@ index e7b2922..e01aeea 100644
  	u8 idle_state;
  	u8 idle_requests;
  	bool ic_idle;
-@@ -797,6 +798,8 @@ static int himax_hw_reinit(struct himax_ts_data *ts, bool check_crc)
+@@ -157,6 +158,9 @@
+ static int himax_disable_fw_reload(struct himax_ts_data *ts);
+ static void himax_idle_reset(struct himax_ts_data *ts);
+ static int himax_cmd_clear(struct himax_ts_data *ts);
++static int himax_send_command(struct himax_ts_data *ts, u8 cmd, u8 param);
++#define HIMAX_CMD_START_CAL		0x01
++#define HIMAX_CMD_FREQ_POINT		0x0c
+ static int himax_mcu_power_on_init(struct himax_ts_data *ts);
+ static int himax_mcu_check_crc(struct himax_ts_data *ts, u32 start_addr,
+ 			       int reload_length, u32 *crc_result);
+@@ -797,6 +801,8 @@
  		dev_err(ts->dev, "%s: power-on init failed\n", __func__);
  	else if (himax_cmd_clear(ts))
  		dev_warn(ts->dev, "%s: clearing the command mailbox failed\n", __func__);
@@ -30,7 +38,7 @@ index e7b2922..e01aeea 100644
  
  out_enable_irq:
  	if (!ret)
-@@ -1270,6 +1273,61 @@ struct ssize_t contacts_log_show(struct device *dev,
+@@ -1270,6 +1276,61 @@
  }
  static DEVICE_ATTR_RO(contacts_log);
  
@@ -92,7 +100,7 @@ index e7b2922..e01aeea 100644
  static struct attribute *hx_algo_attrs[] = {
  	&dev_attr_baseline_mode.attr,
  	&dev_attr_baseline_fw_finger.attr,
-@@ -1332,6 +1390,8 @@ static struct attribute *hx_algo_attrs[] = {
+@@ -1332,6 +1393,8 @@
  	&dev_attr_track_filter_beta.attr,
  	&dev_attr_track_filter_dcutoff.attr,
  	&dev_attr_idle_ms.attr,
@@ -101,21 +109,9 @@ index e7b2922..e01aeea 100644
  	&dev_attr_stats.attr,
  	&dev_attr_contacts_log.attr,
  	NULL,
-@@ -1544,7 +1604,9 @@ EXPORT_SYMBOL_GPL(himax_hx83121a_pen_active);
- #define HIMAX_CMD_SLOT_ADDR		0x10007550
- #define HIMAX_CMD_SLOTS			5
- #define HIMAX_CMD_PTR_ADDR		0x1000753c
-+#define HIMAX_CMD_START_CAL		0x01
- #define HIMAX_CMD_ENTER_IDLE		0x0a
-+#define HIMAX_CMD_FREQ_POINT		0x0c
- /* Status word 0 is 1 while the IC scans in IDLE. */
- #define HIMAX_STATUS_IDLE		0
- 
-diff --git a/drivers/input/touchscreen/hx-algo.c b/drivers/input/touchscreen/hx-algo.c
-index 3f2ce8e..3a29345 100644
 --- a/drivers/input/touchscreen/hx-algo.c
 +++ b/drivers/input/touchscreen/hx-algo.c
-@@ -48,7 +48,7 @@ void hx_algo_init_defaults(struct hx_algo *algo)
+@@ -48,7 +48,7 @@
  	algo->cmf_mode           = 3;    /* rows and columns            */
  	algo->cmf_exclusion      = 250;
  	algo->cmf_max_correction = 500;
@@ -123,4 +119,4 @@ index 3f2ce8e..3a29345 100644
 +	algo->iir_enabled        = true;
  	algo->iir_decay_weight   = 200;
  	algo->iir_decay_step     = 80;
- 	algo->iir_noise_floor    = 5;
+ 	algo->iir_noise_flooor    = 5;
