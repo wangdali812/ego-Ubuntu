@@ -119,4 +119,4 @@ Upstream-Status: Pending
 +	algo->iir_enabled        = true;
  	algo->iir_decay_weight   = 200;
  	algo->iir_decay_step     = 80;
- 	algo->iir_noise_flooor    = 5;
+ 	algo->iir_noise_floor    = 5;
